@@ -9,16 +9,20 @@
 
 ## What It Does
 
-Volunteer groups collecting winter coats and blankets often coordinate over messy group chats: two volunteers drive to the same drop-off point for the same 4 blankets, or nobody knows which neighborhood shelter still needs jackets tonight.
+Volunteer groups collecting winter coats and blankets often coordinate over messy group chats: two volunteers drive to the same drop-off point for the same 4 blankets, or nobody knows which neighborhood shelter urgently needs coats tonight.
 
 **Blanket Run** solves this in one mobile-friendly screen:
-1. **Pick a neighborhood (`areaName`)** to view local **Collection Points** (donated stock) and **Nearby Shelters** (remaining requests) side-by-side.
-2. **Claim a pickup** matched within the same area using whole, non-negative quantities (server-enforced).
-3. **Lock stock atomically & receive a Private Claim Code** (returned once on `POST /claims`, stored as a SHA-256 hash in DynamoDB, and never exposed on `GET /board`).
-4. **Track the delivery lifecycle:**
-   - `CLAIMED` → `COLLECTED` (`POST /claims/{id}/collect`, requires private claim code)
+1. **Pick a neighborhood (`areaName`)** to view local **Collection Points** (donated stock) and **Nearby Shelters** (remaining requests with `High` / `Medium` / `Low` urgency) side-by-side.
+2. **Spot the "Most Urgent Run"** highlighted at the top of the board using an explainable priority formula (`deliverable items in same area × urgency weight`, where `High = 3`, `Medium = 2`, `Low = 1`) with a one-tap **Pre-fill This Run** button.
+3. **Claim a pickup** matched within the same area using whole, non-negative quantities (server-enforced).
+4. **Lock stock atomically & receive a Private Claim Code** (returned once on `POST /claims`, stored as a SHA-256 hash in DynamoDB, and never exposed on `GET /board`).
+5. **Track the delivery lifecycle & 2-hour hold timer:**
+   - Every `CLAIMED` pickup displays the live time left (`~2h left to collect`).
+   - `CLAIMED` → `COLLECTED` (`POST /claims/{id}/collect`, requires private claim code, blocked if expired)
    - `COLLECTED` → `DELIVERED` (`POST /claims/{id}/deliver`, requires private claim code and updates shelter delivery totals)
    - `CLAIMED` → `CANCELLED` (`POST /claims/{id}/cancel`, allowed **only** while `CLAIMED`, requires private claim code, and atomically restores both collection point stock and shelter need)
+   - **Auto-expiry:** Every 5 minutes, an Amazon EventBridge schedule invokes a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
+6. **Organiser Tools (Protected):** Organisers can open **+ Organiser Tools** to add new collection point stock (`POST /points`) or shelter requests (`POST /shelters`) using a server-verified organiser passkey (`x-organiser-code`) and strict server validation.
 
 ---
 
@@ -31,48 +35,54 @@ React + Vite (AWS Amplify Hosting)
 Amazon API Gateway (HTTP API)
         │
         ▼
-AWS Lambda (Node.js 24 — board, claim, collect, deliver, cancel)
-        │ TransactWriteItems & ConditionExpression
-        ▼
+AWS Lambda (Node.js 24 — board, claim, collect, deliver, cancel, create-point, create-shelter)
+        │                                       ▲
+        │ TransactWriteItems &                  │ Amazon EventBridge
+        │ ConditionExpression                   │ (rate(5 minutes))
+        ▼                                       └── ExpireClaimsFunction (Node.js 24)
 Amazon DynamoDB (PAY_PER_REQUEST)
   ├── PointsTable    (pointId, areaName, blanketsAvailable, jacketsAvailable)
-  ├── SheltersTable  (shelterId, areaName, blanketsNeeded, jacketsNeeded, blanketsDelivered, jacketsDelivered)
-  └── ClaimsTable    (claimId, pointId, shelterId, areaName, status, claimCodeHash)
+  ├── SheltersTable  (shelterId, areaName, urgency [High|Medium|Low], blanketsNeeded, jacketsNeeded, blanketsDelivered, jacketsDelivered)
+  └── ClaimsTable    (claimId, pointId, shelterId, areaName, status, claimCodeHash, expiresAt)
 ```
 
-### How Double-Claiming Is Prevented
+### How Double-Claiming & Stale Holds Are Prevented
 - **`POST /claims`** runs a DynamoDB **`TransactWriteCommand`** across all three tables:
   1. Decrements `blanketsAvailable` and `jacketsAvailable` on `PointsTable` with `ConditionExpression`: `areaName = :area AND blanketsAvailable >= :b AND jacketsAvailable >= :j`.
   2. Decrements `blanketsNeeded` and `jacketsNeeded` on `SheltersTable` with `ConditionExpression`: `areaName = :area AND blanketsNeeded >= :b AND jacketsNeeded >= :j`.
-  3. Inserts the new item into `ClaimsTable` with `ConditionExpression: attribute_not_exists(claimId)`.
+  3. Inserts the new item into `ClaimsTable` with `ConditionExpression: attribute_not_exists(claimId)` and a 2-hour `expiresAt` timestamp.
 - If two volunteers click **Claim** at the exact same moment for the last items, DynamoDB commits **one (`201 Created`)** and cancels the second (`TransactionCanceledException` → **`409 Conflict`**). The frontend immediately refreshes live stock.
-- **`collect`**, **`deliver`**, and **`cancel`** all enforce `#status = :expectedStatus AND claimCodeHash = :codeHash` inside DynamoDB conditional expressions/transactions so double-taps or unauthorized callers cannot corrupt state.
+- **`collect`**, **`deliver`**, **`cancel`**, and **`expire-claims`** all enforce `#status = :expectedStatus` (plus `claimCodeHash = :codeHash` for volunteer actions) inside DynamoDB conditional expressions/transactions so double-taps, expired claims, or concurrent sweeps cannot corrupt stock.
 
 ---
 
 ## Code Walkthrough (Easy to Explain)
 
 ### Backend (`backend/`)
-- `template.yaml` — AWS SAM / CloudFormation template defining the HTTP API Gateway, 3 DynamoDB tables, and 5 Lambda functions with least-privilege DynamoDB policies.
-- `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient` setup, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, and `toPublicClaim()` (strips `claimCodeHash` before returning any claim).
-- `src/lib/validation.mjs` — Validates whole non-negative integers (`blankets + jackets > 0`), volunteer name length, and claim code presence.
-- `src/lib/http.mjs` — Standard JSON response and safe request-body parser.
-- `src/handlers/board.mjs` — `GET /board` (optional `?area=`). Uses a DynamoDB `ProjectionExpression` so `claimCodeHash` is never even read on board queries.
-- `src/handlers/claim.mjs` — `POST /claims`. Verifies `point.areaName === shelter.areaName` on the server, runs the 3-table `TransactWriteCommand`, and returns `{ claim, claimCode }` only to the creator.
-- `src/handlers/collect.mjs` — `POST /claims/{id}/collect`. Atomically transitions `CLAIMED -> COLLECTED` if `claimCodeHash` matches.
+- `template.yaml` — AWS SAM / CloudFormation template (`nodejs24.x` runtime) defining HTTP API Gateway, 3 DynamoDB tables, 7 HTTP Lambda functions, the `OrganiserCode` (`NoEcho: true`) parameter, and the 5-minute EventBridge scheduled `ExpireClaimsFunction`.
+- `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient`, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, and `toPublicClaim()` (strips `claimCodeHash` before returning any claim).
+- `src/lib/validation.mjs` — Server validation for claims, private claim codes, collection point stock, and shelter requests (`High` / `Medium` / `Low` urgency, whole non-negative integers, not both zero).
+- `src/lib/scoring.mjs` — Simple, deterministic scoring (`matchedItems × urgencyWeight`, `High=3, Medium=2, Low=1`) returning `mostUrgentRun` for the board.
+- `src/lib/http.mjs` — JSON response helpers, safe body parsing, and constant-time (`crypto.timingSafeEqual`) `verifyOrganiserCode()` check.
+- `src/handlers/board.mjs` — `GET /board` (optional `?area=`). Uses a DynamoDB `ProjectionExpression` (never reads `claimCodeHash`) and attaches `mostUrgentRun`.
+- `src/handlers/claim.mjs` — `POST /claims`. Verifies same-area match on the server, runs the 3-table `TransactWriteCommand`, sets 2-hour `expiresAt`, and returns `{ claim, claimCode }` only to the creator.
+- `src/handlers/collect.mjs` — `POST /claims/{id}/collect`. Atomically transitions `CLAIMED -> COLLECTED` if `claimCodeHash` matches and `expiresAt` has not passed.
 - `src/handlers/deliver.mjs` — `POST /claims/{id}/deliver`. Runs a 2-table `TransactWriteCommand` (`COLLECTED -> DELIVERED` and increments shelter delivered counts).
 - `src/handlers/cancel.mjs` — `POST /claims/{id}/cancel`. Runs a 3-table `TransactWriteCommand` (`CLAIMED -> CANCELLED` and restores point stock + shelter need). Enforces cancel-only-while-`CLAIMED`.
-- `scripts/seed.mjs` — Local-only AWS CLI seed script that resolves table names from CloudFormation and loads/resets fictional winter demo locations across *North Station*, *Old Town*, and *Riverside* (never exposed as a public HTTP route).
+- `src/handlers/create-point.mjs` & `src/handlers/create-shelter.mjs` — Organiser-code-protected `POST /points` and `POST /shelters` endpoints.
+- `src/handlers/expire-claims.mjs` — EventBridge-triggered Lambda running every 5 minutes to atomically expire uncollected `CLAIMED` runs older than 2 hours and restore stock + shelter need.
+- `scripts/seed.mjs` — Local-only AWS CLI seed script (no public `/seed` route exists).
 
 ### Frontend (`frontend/`)
-- `src/api.js` — Fetch wrapper for the API Gateway endpoints using `VITE_API_URL`.
-- `src/App.jsx` — Area filter pills, Collection Points & Nearby Shelters cards (with fulfillment progress bars), area-matched Claim form with integer steppers, and `My Pickups` / `All Runs` tabs (storing only the current user's claim codes in `localStorage`).
-- `src/components/PickupCard.jsx` — Displays status badge, 3-step journey tracker (`Claimed -> Collected -> Delivered`), private claim code copy button (or manual code input on another device), and valid action buttons per state.
+- `src/api.js` — Fetch wrapper for `GET /board`, `POST /claims`, transitions, and organiser creation routes.
+- `src/App.jsx` — Area filter pills, **Most Urgent Run** highlight card, Collection Points & Nearby Shelters cards (with urgency badges and fulfillment progress bars), area-matched Claim form with integer steppers, and `My Pickups` / `All Runs` tabs.
+- `src/components/PickupCard.jsx` — Displays status badge, live countdown timer while `CLAIMED`, 3-step journey tracker (`Claimed -> Collected -> Delivered`), private claim code copy button (or manual code input on another device), and valid action buttons per state.
+- `src/components/OrganiserPanel.jsx` — Collapsible organiser-code-protected forms to create collection point stock and shelter needs.
 - `src/styles.css` — Mobile-first winter/festive theme (evergreen pine, snow cream, cranberry, and cedar teal).
 
 ---
 
-## Running Tests & Deploying
+## Running Tests, Seeding & Deploying
 
 ### 1. Backend Unit Tests
 ```powershell
@@ -81,23 +91,20 @@ npm install
 npm test
 ```
 
-### 2. Local Seed Script & Live Two-Claims-At-Once Concurrency Test
+### 2. Local Seed Script, Concurrency Test & Expiry Test
 ```powershell
 cd backend
 npm run seed
 npm run test:live
+npm run test:expiry
 ```
-This fires two simultaneous `POST /claims` requests via `Promise.all` for the last 4 blankets at *Snowbell Roasters Depot*, verifying:
-- One succeeds (`201`) and one gets rejected (`409 Conflict`).
-- Stock stops at `0` (never negative).
-- `GET /board` never exposes `claimCode` or `claimCodeHash`.
-- `collect`, `deliver`, and `cancel` enforce the private claim code and status rules.
+*(Pass `ORGANISER_CODE=<your-organiser-code>` in your shell environment to also run the authenticated `POST /points` and `POST /shelters` assertions in `test:live`.)*
 
 ### 3. Deploy Backend (AWS CLI)
 ```powershell
 cd backend
 aws cloudformation package --template-file template.yaml --s3-bucket <your-deploy-bucket> --output-template-file packaged.yaml
-aws cloudformation deploy --template-file packaged.yaml --stack-name blanket-run-api --capabilities CAPABILITY_IAM
+aws cloudformation deploy --template-file packaged.yaml --stack-name blanket-run-api --capabilities CAPABILITY_IAM --parameter-overrides OrganiserCode=<your-organiser-code>
 ```
 
 ### 4. Build Frontend Locally

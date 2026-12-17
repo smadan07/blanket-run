@@ -1,41 +1,45 @@
 # Blanket Run — Winter Hacks Project Writeup
 
 ## 1. The Problem
-During winter cold snaps and the festive season, local volunteer groups receive donated blankets and winter jackets at community drop-off spots and rush to deliver them to nearby shelters. Without a shared live tracker, two volunteers often drive to the same collection point for the same items—wasting fuel and time while another shelter stays short—or someone accidentally edits another volunteer's pickup.
+During winter cold snaps and the festive season, local volunteer groups receive donated blankets and winter jackets at community drop-off spots and rush to deliver them to nearby shelters. Without a shared live tracker, two volunteers often drive to the same collection point for the same items, someone forgets to pick up a claimed batch for hours while shelves look empty, or random visitors edit another volunteer's pickup.
 
-**Blanket Run** gives volunteer coordinators and first-time helpers a single, zero-login mobile web board where anyone can see exact stock, match it to a shelter in the same neighborhood, lock items safely, and track every delivery from pickup to drop-off.
+**Blanket Run** gives volunteer coordinators and first-time helpers one zero-login, mobile-friendly web board where anyone can spot the most urgent neighborhood run, lock items safely, and track every delivery from pickup to drop-off.
 
 ---
 
 ## 2. What We Built
-Blanket Run centers on one reliable end-to-end flow:
-- **Area-Matched Board (`GET /board`):** Filter by neighborhood (*North Station*, *Old Town*, *Riverside*) to compare **Collection Points** (available blankets & jackets) with **Nearby Shelters** (remaining need, urgency, and delivery progress).
-- **Atomic Pickup Claims (`POST /claims`):** Volunteers enter their name, choose a collection point and shelter in the **same area** (enforced both in the UI and on the server), and pick whole, non-negative quantities (not both zero).
-- **Private Claim Codes:** When a claim succeeds, the server returns a 6-character private claim code to that volunteer only. The database stores only its SHA-256 hash (`claimCodeHash`), and `GET /board` uses a projection + sanitizer so codes never leak publicly.
-- **Full Pickup Lifecycle:**
-  - **Collected (`POST /claims/{id}/collect`):** Moves status `CLAIMED → COLLECTED` (requires claim code).
-  - **Delivered (`POST /claims/{id}/deliver`):** Moves status `COLLECTED → DELIVERED` and increments the shelter's delivered totals and the city-wide warmth counters.
-  - **Cancel (`POST /claims/{id}/cancel`):** Allowed **only** while status is `CLAIMED` (requires claim code); atomically returns the blankets and jackets back to the collection point and shelter request.
+- **Most Urgent Run Scoring (`GET /board`):** Automatically recommends the highest-impact same-area run using a transparent formula (`deliverable items × urgency weight`, with shelter urgency stored strictly as `High = 3`, `Medium = 2`, `Low = 1`) and lets volunteers pre-fill the claim form in one tap.
+- **Area-Matched Board:** Filter by neighborhood (*North Station*, *Old Town*, *Riverside*) to compare **Collection Points** with **Nearby Shelters** (`High` / `Medium` / `Low` urgency badges and delivery progress bars).
+- **Atomic Pickup Claims (`POST /claims`):** Volunteers enter their name, choose a collection point and shelter in the **same area** (enforced in the UI and on the server), and enter whole, non-negative quantities (not both zero).
+- **Private Claim Codes:** On `POST /claims`, the server returns a 6-character private claim code to that volunteer only. DynamoDB stores only its SHA-256 hash (`claimCodeHash`), and `GET /board` uses a `ProjectionExpression` + sanitizer so codes never appear on the public board.
+- **Full Pickup Lifecycle & 2-Hour Hold Expiry:**
+  - `CLAIMED` cards show the live time left (`~2h left to collect`).
+  - **Collected (`POST /claims/{id}/collect`):** Moves `CLAIMED → COLLECTED` (requires claim code; blocked if the 2-hour hold has expired).
+  - **Delivered (`POST /claims/{id}/deliver`):** Moves `COLLECTED → DELIVERED` and increments shelter and city-wide delivered totals.
+  - **Cancel (`POST /claims/{id}/cancel`):** Allowed **only** while `CLAIMED` (requires claim code); atomically returns blankets and jackets to the collection point and shelter.
+  - **Automatic Expiry:** Every 5 minutes, EventBridge triggers a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
+- **Organiser-Protected Creation Forms (`POST /points`, `POST /shelters`):** Organisers unlock **+ Organiser Tools** with a server-checked passkey (`x-organiser-code`) to add new collection point stock or shelter requests; demo seeding is restricted to a local AWS CLI script (`backend/scripts/seed.mjs`) with no public reset endpoint.
 
 ---
 
 ## 3. Where AWS Fits
-Every layer runs on serverless, pay-per-request AWS services suited for seasonal community bursts:
-- **AWS Amplify Hosting:** Hosts the mobile-first React + Vite single-page app over HTTPS (`https://prod.d2onp7pksnac5f.amplifyapp.com`).
-- **Amazon API Gateway (HTTP API):** Exposes clean REST endpoints (`GET /board`, `POST /claims`, `POST /claims/{id}/collect`, `POST /claims/{id}/deliver`, `POST /claims/{id}/cancel`) with CORS enabled. Demo data seeding runs via a local AWS CLI script (`backend/scripts/seed.mjs`) with no public reset endpoint.
-- **AWS Lambda (Node.js 24):** Runs focused, stateless handlers for validation, area matching, code hashing, and DynamoDB operations.
-- **Amazon DynamoDB:** Stores `PointsTable`, `SheltersTable`, and `ClaimsTable` (`PAY_PER_REQUEST`).
-  - **`TransactWriteCommand`** guarantees that claiming items decrements point stock, decrements shelter need, and creates the claim record as **one all-or-nothing atomic operation**—and cancelling while `CLAIMED` restores both counts atomically.
-  - **`ConditionExpression`** (`blanketsAvailable >= :b AND jacketsAvailable >= :j`, `#status = :expected`, `claimCodeHash = :codeHash`) prevents race conditions when two volunteers claim the last items at the same millisecond and blocks invalid state transitions or unauthorized updates.
+Every component runs on serverless, pay-per-request AWS services (`nodejs24.x` Lambda runtime):
+- **AWS Amplify Hosting:** Hosts the mobile-first React + Vite single-page app (`https://prod.d2onp7pksnac5f.amplifyapp.com`).
+- **Amazon API Gateway (HTTP API):** Routes `GET /board`, `POST /claims`, `POST /claims/{id}/collect`, `POST /claims/{id}/deliver`, `POST /claims/{id}/cancel`, `POST /points`, and `POST /shelters`.
+- **AWS Lambda (`nodejs24.x`):** Runs focused, stateless handlers for validation, area matching, scoring, organiser passkey verification (`timingSafeEqual`), code hashing, and scheduled expiry.
+- **Amazon EventBridge:** Runs `ExpireClaimsFunction` on a `rate(5 minutes)` schedule to release stale `CLAIMED` holds older than 2 hours.
+- **Amazon DynamoDB (`PAY_PER_REQUEST`):** Stores `PointsTable`, `SheltersTable`, and `ClaimsTable`.
+  - **`TransactWriteCommand`** guarantees claiming, cancelling, delivering, and expiring each update all affected tables atomically.
+  - **`ConditionExpression`** prevents race conditions when two volunteers claim the last items at once, blocks invalid transitions, and prevents concurrent expiry/collect conflicts.
 
 ---
 
 ## 4. Verification & Testing
-- **Unit tests (`backend/tests/validation.test.mjs`):** Verified rejection of negative, fractional, and `0/0` quantities, case-insensitive claim code hashing, and stripping of `claimCodeHash`.
-- **Live concurrency test (`backend/scripts/test-concurrency.mjs`):** Fired two simultaneous `POST /claims` requests for the last 4 blankets at *Snowbell Roasters Depot* against the live AWS API Gateway endpoint—confirming **one `201 Created`**, **one `409 Conflict`**, `0` remaining blankets (never negative), and no leaked codes in `GET /board`.
-- **Live browser end-to-end test:** Verified the full flow (`North Station` filter → claim + private code → `COLLECTED` → `DELIVERED` → second claim + `CANCELLED` → `Reset Demo Data`) on the live Amplify URL in both desktop and mobile (`390×844`) viewports with zero console or network errors.
+- **Unit tests (`backend/tests/validation.test.mjs`, 6/6 passing):** Verified input validation for claims/points/shelters, case-insensitive claim code hashing, stripping of `claimCodeHash`, organiser code enforcement, and `pickMostUrgentRun` scoring.
+- **Live concurrency & privacy test (`backend/scripts/test-concurrency.mjs`):** Confirmed `POST /seed` returns `404`, area mismatches return `400`, two simultaneous `POST /claims` requests return one `201 Created` and one `409 Conflict` with `0` stock left, `GET /board` includes `mostUrgentRun` and zero claim codes, `collect`/`deliver`/`cancel` enforce the claim code and status rules, and `POST /points` / `POST /shelters` enforce the organiser code (`403` vs `201`).
+- **Live EventBridge expiry test (`backend/scripts/test-expiry.mjs`):** Backdated a real claim past 2 hours, verified `collect` returned `409`, invoked the live `ExpireClaimsFunction` Lambda twice, and confirmed `CLAIMED → EXPIRED` restored stock and shelter need exactly once (idempotent on the second run).
 
 ---
 
 ## 5. AI Tools Used
-- **Antigravity (Google Deepmind AI Coding Assistant):** Used throughout the hackathon to plan the DynamoDB transaction model, scaffold the AWS SAM/CloudFormation template, Node.js Lambda handlers, and React frontend, write and run the live two-claims-at-once concurrency test script, diagnose a Windows zip backslash asset issue during Amplify deployment, and run automated desktop/mobile end-to-end browser verification. All code, API endpoints, and AWS resources were reviewed and verified live.
+- **Antigravity (Google Deepmind AI Coding Assistant):** Used to plan the DynamoDB transactions and EventBridge expiry architecture, write the CloudFormation/SAM template, `nodejs24.x` Lambda handlers, React components, and automated unit, concurrency, and expiry test scripts, and run live browser verification. Every deployed endpoint, test suite, and UI flow was verified directly against the live AWS stack.
