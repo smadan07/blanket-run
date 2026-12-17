@@ -159,6 +159,71 @@ async function main() {
   const hall = board2.data.points.find((p) => p.pointId === 'pt-north-hall');
   assert(hall.blanketsAvailable === 12 && hall.jacketsAvailable === 6, 'Stock should restore after cancel');
 
+  console.log('7b. Checking organiser-code protection on POST /points and POST /shelters...');
+  const unauthPoint = await req(apiUrl, '/points', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Unauthorized Point',
+      areaName: 'North Station',
+      blanketsAvailable: 2,
+      jacketsAvailable: 1
+    })
+  });
+  assert(unauthPoint.status === 403, `Expected 403 without organiser code, got ${unauthPoint.status}`);
+
+  const unauthShelter = await req(apiUrl, '/shelters', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Unauthorized Shelter',
+      areaName: 'North Station',
+      urgency: 'High',
+      blanketsNeeded: 2,
+      jacketsNeeded: 1
+    })
+  });
+  assert(unauthShelter.status === 403, `Expected 403 without organiser code, got ${unauthShelter.status}`);
+
+  const orgCode = (process.env.ORGANISER_CODE || '').trim();
+  if (orgCode) {
+    const badQty = await req(apiUrl, '/points', {
+      method: 'POST',
+      headers: { 'x-organiser-code': orgCode },
+      body: JSON.stringify({
+        name: 'Bad Stock Point',
+        areaName: 'North Station',
+        blanketsAvailable: 0,
+        jacketsAvailable: 0
+      })
+    });
+    assert(badQty.status === 400, `Expected 400 for 0/0 stock, got ${badQty.status}`);
+
+    const createdPt = await req(apiUrl, '/points', {
+      method: 'POST',
+      headers: { 'x-organiser-code': orgCode },
+      body: JSON.stringify({
+        name: 'Maple Depot',
+        areaName: 'North Station',
+        addressHint: '5 Maple Ave',
+        blanketsAvailable: 3,
+        jacketsAvailable: 2
+      })
+    });
+    assert(createdPt.status === 201, `Expected 201 for valid point, got ${createdPt.status}`);
+
+    const createdSh = await req(apiUrl, '/shelters', {
+      method: 'POST',
+      headers: { 'x-organiser-code': orgCode },
+      body: JSON.stringify({
+        name: 'Cedar Refuge',
+        areaName: 'North Station',
+        urgency: 'High',
+        blanketsNeeded: 4,
+        jacketsNeeded: 2
+      })
+    });
+    assert(createdSh.status === 201, `Expected 201 for valid shelter, got ${createdSh.status}`);
+  }
+
   console.log('8. Restoring clean demo board via local seed script...');
   await seedDatabase(stack);
 

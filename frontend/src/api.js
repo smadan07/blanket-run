@@ -54,3 +54,19 @@ export function cancelClaim(claimId, claimCode) {
     body: JSON.stringify({ claimCode })
   });
 }
+
+export function createPoint(payload, organiserCode) {
+  return request('/points', {
+    method: 'POST',
+    headers: { 'x-organiser-code': organiserCode },
+    body: JSON.stringify(payload)
+  });
+}
+
+export function createShelter(payload, organiserCode) {
+  return request('/shelters', {
+    method: 'POST',
+    headers: { 'x-organiser-code': organiserCode },
+    body: JSON.stringify(payload)
+  });
+}

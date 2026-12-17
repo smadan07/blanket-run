@@ -7,6 +7,7 @@ import {
   fetchBoard
 } from './api.js';
 import { PickupCard } from './components/PickupCard.jsx';
+import { OrganiserPanel } from './components/OrganiserPanel.jsx';
 
 const CODES_STORAGE_KEY = 'blanket_run_claim_codes_v1';
 const NAME_STORAGE_KEY = 'blanket_run_volunteer_name_v1';
@@ -43,6 +44,7 @@ export default function App() {
 
   const [savedCodes, setSavedCodes] = useState(loadSavedCodes);
   const [banner, setBanner] = useState(null);
+  const [showOrganiser, setShowOrganiser] = useState(false);
 
   const refreshBoard = useCallback(async (area = selectedArea) => {
     setLoading(true);
@@ -235,6 +237,13 @@ export default function App() {
             <button
               type="button"
               className="btn-ghost"
+              onClick={() => setShowOrganiser((v) => !v)}
+            >
+              {showOrganiser ? 'Hide Organiser' : '+ Organiser Tools'}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
               onClick={() => refreshBoard(selectedArea)}
               disabled={loading}
             >
@@ -294,6 +303,17 @@ export default function App() {
           </button>
         ))}
       </div>
+
+      {showOrganiser && (
+        <OrganiserPanel
+          areas={board.areas}
+          onClose={() => setShowOrganiser(false)}
+          onCreated={async (message) => {
+            setBanner({ type: 'success', text: message });
+            await refreshBoard(selectedArea);
+          }}
+        />
+      )}
 
       {banner && (
         <div className={`banner ${banner.type}`} role="status">

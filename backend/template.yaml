@@ -2,6 +2,13 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: Blanket Run - Winter Hacks volunteer blanket & jacket coordination backend
 
+Parameters:
+  OrganiserCode:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Shared organiser passkey required for creating collection points and shelter requests
+
 Globals:
   Function:
     Runtime: nodejs24.x
@@ -28,6 +35,7 @@ Resources:
           - OPTIONS
         AllowHeaders:
           - Content-Type
+          - x-organiser-code
 
   PointsTable:
     Type: AWS::DynamoDB::Table
@@ -154,6 +162,44 @@ Resources:
           Properties:
             ApiId: !Ref BlanketRunApi
             Path: /claims/{id}/cancel
+            Method: POST
+
+  CreatePointFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/create-point.handler
+      Environment:
+        Variables:
+          ORGANISER_CODE: !Ref OrganiserCode
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PointsTable
+      Events:
+        CreatePoint:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /points
+            Method: POST
+
+  CreateShelterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/create-shelter.handler
+      Environment:
+        Variables:
+          ORGANISER_CODE: !Ref OrganiserCode
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+      Events:
+        CreateShelter:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /shelters
             Method: POST
 
 Outputs:

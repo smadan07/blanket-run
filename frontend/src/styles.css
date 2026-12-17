@@ -635,6 +635,21 @@ button:disabled {
   margin-top: 3px;
 }
 
+.organiser-panel {
+  margin: 14px 0;
+}
+
+.org-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.org-qty-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
 .empty-state {
   padding: 18px;
   text-align: center;

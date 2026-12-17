@@ -1,3 +1,5 @@
+export const URGENCY_LEVELS = ['High', 'Medium', 'Low'];
+
 export function isWholeNonNegative(value) {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
@@ -44,4 +46,87 @@ export function validateClaimCode(body) {
     return { ok: false, message: 'Your private claim code is required.' };
   }
   return { ok: true, claimCode };
+}
+
+export function validatePointInput(body) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, message: 'Invalid JSON request body.' };
+  }
+
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const areaName = typeof body.areaName === 'string' ? body.areaName.trim() : '';
+  const addressHint = typeof body.addressHint === 'string' ? body.addressHint.trim() : '';
+  const blanketsAvailable = body.blanketsAvailable ?? 0;
+  const jacketsAvailable = body.jacketsAvailable ?? 0;
+
+  if (name.length < 2 || name.length > 60) {
+    return { ok: false, message: 'Collection point name must be 2 to 60 characters.' };
+  }
+  if (areaName.length < 2 || areaName.length > 40) {
+    return { ok: false, message: 'Area name must be 2 to 40 characters.' };
+  }
+  if (addressHint.length > 80) {
+    return { ok: false, message: 'Drop-off note must be 80 characters or fewer.' };
+  }
+  if (!isWholeNonNegative(blanketsAvailable) || !isWholeNonNegative(jacketsAvailable)) {
+    return { ok: false, message: 'Stock quantities must be whole, non-negative numbers.' };
+  }
+  if (blanketsAvailable + jacketsAvailable === 0) {
+    return { ok: false, message: 'Add at least 1 blanket or 1 jacket.' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      name,
+      areaName,
+      addressHint: addressHint || 'Community drop-off point',
+      blanketsAvailable,
+      jacketsAvailable
+    }
+  };
+}
+
+export function validateShelterInput(body) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, message: 'Invalid JSON request body.' };
+  }
+
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const areaName = typeof body.areaName === 'string' ? body.areaName.trim() : '';
+  const urgency = typeof body.urgency === 'string' ? body.urgency.trim() : 'Medium';
+  const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
+  const blanketsNeeded = body.blanketsNeeded ?? 0;
+  const jacketsNeeded = body.jacketsNeeded ?? 0;
+
+  if (name.length < 2 || name.length > 60) {
+    return { ok: false, message: 'Shelter name must be 2 to 60 characters.' };
+  }
+  if (areaName.length < 2 || areaName.length > 40) {
+    return { ok: false, message: 'Area name must be 2 to 40 characters.' };
+  }
+  if (!URGENCY_LEVELS.includes(urgency)) {
+    return { ok: false, message: 'Urgency must be High, Medium, or Low.' };
+  }
+  if (notes.length > 120) {
+    return { ok: false, message: 'Notes must be 120 characters or fewer.' };
+  }
+  if (!isWholeNonNegative(blanketsNeeded) || !isWholeNonNegative(jacketsNeeded)) {
+    return { ok: false, message: 'Needed quantities must be whole, non-negative numbers.' };
+  }
+  if (blanketsNeeded + jacketsNeeded === 0) {
+    return { ok: false, message: 'Request at least 1 blanket or 1 jacket.' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      name,
+      areaName,
+      urgency,
+      notes: notes || 'Winter blanket & jacket request',
+      blanketsNeeded,
+      jacketsNeeded
+    }
+  };
 }
