@@ -156,26 +156,6 @@ Resources:
             Path: /claims/{id}/cancel
             Method: POST
 
-  SeedFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: .
-      Handler: src/handlers/seed.handler
-      Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref PointsTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref SheltersTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref ClaimsTable
-      Events:
-        SeedDemo:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref BlanketRunApi
-            Path: /seed
-            Method: POST
-
 Outputs:
   ApiBaseUrl:
     Description: HTTP API Gateway base URL for the Blanket Run frontend

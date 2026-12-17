@@ -4,8 +4,7 @@ import {
   collectClaim,
   createClaim,
   deliverClaim,
-  fetchBoard,
-  seedDemoBoard
+  fetchBoard
 } from './api.js';
 import { PickupCard } from './components/PickupCard.jsx';
 
@@ -213,22 +212,6 @@ export default function App() {
     }
   }
 
-  async function handleSeedDemo() {
-    setLoading(true);
-    setBanner(null);
-    try {
-      await seedDemoBoard();
-      localStorage.removeItem(CODES_STORAGE_KEY);
-      setSavedCodes({});
-      setSelectedArea('');
-      await refreshBoard('');
-      setBanner({ type: 'success', text: 'Demo winter data reset cleanly.' });
-    } catch (err) {
-      setBanner({ type: 'error', text: err.message });
-      setLoading(false);
-    }
-  }
-
   const myClaims = useMemo(
     () => board.claims.filter((c) => Boolean(savedCodes[c.claimId])),
     [board.claims, savedCodes]
@@ -256,14 +239,6 @@ export default function App() {
               disabled={loading}
             >
               {loading ? 'Refreshing...' : '↻ Refresh'}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={handleSeedDemo}
-              disabled={loading}
-            >
-              Reset Demo Data
             </button>
           </div>
         </div>

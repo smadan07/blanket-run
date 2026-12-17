@@ -22,7 +22,7 @@ Blanket Run centers on one reliable end-to-end flow:
 ## 3. Where AWS Fits
 Every layer runs on serverless, pay-per-request AWS services suited for seasonal community bursts:
 - **AWS Amplify Hosting:** Hosts the mobile-first React + Vite single-page app over HTTPS (`https://prod.d2onp7pksnac5f.amplifyapp.com`).
-- **Amazon API Gateway (HTTP API):** Exposes clean REST endpoints (`GET /board`, `POST /claims`, `POST /claims/{id}/collect`, `POST /claims/{id}/deliver`, `POST /claims/{id}/cancel`, `POST /seed`) with CORS enabled.
+- **Amazon API Gateway (HTTP API):** Exposes clean REST endpoints (`GET /board`, `POST /claims`, `POST /claims/{id}/collect`, `POST /claims/{id}/deliver`, `POST /claims/{id}/cancel`) with CORS enabled. Demo data seeding runs via a local AWS CLI script (`backend/scripts/seed.mjs`) with no public reset endpoint.
 - **AWS Lambda (Node.js 20):** Runs focused, stateless handlers for validation, area matching, code hashing, and DynamoDB operations.
 - **Amazon DynamoDB:** Stores `PointsTable`, `SheltersTable`, and `ClaimsTable` (`PAY_PER_REQUEST`).
   - **`TransactWriteCommand`** guarantees that claiming items decrements point stock, decrements shelter need, and creates the claim record as **one all-or-nothing atomic operation**—and cancelling while `CLAIMED` restores both counts atomically.

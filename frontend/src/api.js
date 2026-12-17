@@ -54,7 +54,3 @@ export function cancelClaim(claimId, claimCode) {
     body: JSON.stringify({ claimCode })
   });
 }
-
-export function seedDemoBoard() {
-  return request('/seed', { method: 'POST' });
-}

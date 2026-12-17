@@ -1,11 +1,6 @@
-const apiUrl = (process.argv[2] || process.env.API_URL || '').replace(/\/+$/, '');
+import { resolveStackConfig, seedDatabase } from './seed.mjs';
 
-if (!apiUrl) {
-  console.error('Usage: node scripts/test-concurrency.mjs <API_BASE_URL>');
-  process.exit(1);
-}
-
-async function req(path, options = {}) {
+async function req(apiUrl, path, options = {}) {
   const res = await fetch(`${apiUrl}${path}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
@@ -21,12 +16,25 @@ function assert(cond, msg) {
 }
 
 async function main() {
-  console.log(`1. Resetting demo board at ${apiUrl}/seed ...`);
-  const seeded = await req('/seed', { method: 'POST' });
-  assert(seeded.status === 200, `Expected seed 200, got ${seeded.status}`);
+  const stack = await resolveStackConfig();
+  const apiUrl = (process.argv[2] || process.env.API_URL || stack.apiUrl || '').replace(/\/+$/, '');
+  if (!apiUrl) {
+    console.error('Usage: node scripts/test-concurrency.mjs <API_BASE_URL>');
+    process.exit(1);
+  }
 
-  console.log('2. Testing server validation (area mismatch + invalid quantities)...');
-  const mismatch = await req('/claims', {
+  console.log('1. Seeding DynamoDB directly via local script...');
+  await seedDatabase(stack);
+
+  console.log(`2. Confirming public /seed route is disabled at ${apiUrl}/seed ...`);
+  const publicSeed = await req(apiUrl, '/seed', { method: 'POST' });
+  assert(
+    publicSeed.status === 404,
+    `Expected 404 for removed /seed route, got ${publicSeed.status}`
+  );
+
+  console.log('3. Testing server validation (area mismatch + invalid quantities)...');
+  const mismatch = await req(apiUrl, '/claims', {
     method: 'POST',
     body: JSON.stringify({
       pointId: 'pt-north-cafe',
@@ -38,7 +46,7 @@ async function main() {
   });
   assert(mismatch.status === 400, `Expected 400 for area mismatch, got ${mismatch.status}`);
 
-  const zeroQty = await req('/claims', {
+  const zeroQty = await req(apiUrl, '/claims', {
     method: 'POST',
     body: JSON.stringify({
       pointId: 'pt-north-cafe',
@@ -50,7 +58,7 @@ async function main() {
   });
   assert(zeroQty.status === 400, `Expected 400 for 0/0 quantities, got ${zeroQty.status}`);
 
-  console.log('3. Firing TWO simultaneous POST /claims for the last 4 blankets at Snowbell Roasters Depot...');
+  console.log('4. Firing TWO simultaneous POST /claims for the last 4 blankets at Snowbell Roasters Depot...');
   const payloadA = {
     pointId: 'pt-north-cafe',
     shelterId: 'sh-north-warmth',
@@ -67,8 +75,8 @@ async function main() {
   };
 
   const [resA, resB] = await Promise.all([
-    req('/claims', { method: 'POST', body: JSON.stringify(payloadA) }),
-    req('/claims', { method: 'POST', body: JSON.stringify(payloadB) })
+    req(apiUrl, '/claims', { method: 'POST', body: JSON.stringify(payloadA) }),
+    req(apiUrl, '/claims', { method: 'POST', body: JSON.stringify(payloadB) })
   ]);
 
   console.log(`   Volunteer A -> HTTP ${resA.status}`, resA.data.message || resA.data.claim?.claimId);
@@ -81,10 +89,13 @@ async function main() {
   );
 
   const winner = resA.status === 201 ? resA.data : resB.data;
-  assert(typeof winner.claimCode === 'string' && winner.claimCode.length === 6, 'Winner must receive 6-char private claimCode');
+  assert(
+    typeof winner.claimCode === 'string' && winner.claimCode.length === 6,
+    'Winner must receive 6-char private claimCode'
+  );
 
-  console.log('4. Checking GET /board stock accuracy and claimCode privacy...');
-  const board1 = await req('/board');
+  console.log('5. Checking GET /board stock accuracy and claimCode privacy...');
+  const board1 = await req(apiUrl, '/board');
   assert(board1.status === 200, 'Expected GET /board 200');
   const cafe = board1.data.points.find((p) => p.pointId === 'pt-north-cafe');
   const shelter = board1.data.shelters.find((s) => s.shelterId === 'sh-north-warmth');
@@ -98,20 +109,20 @@ async function main() {
   const claimId = winner.claim.claimId;
   const code = winner.claimCode;
 
-  console.log('5. Verifying private claim code check and cancel-only-while-CLAIMED...');
-  const badCollect = await req(`/claims/${claimId}/collect`, {
+  console.log('6. Verifying private claim code check and cancel-only-while-CLAIMED...');
+  const badCollect = await req(apiUrl, `/claims/${claimId}/collect`, {
     method: 'POST',
     body: JSON.stringify({ claimCode: 'WRONG1' })
   });
   assert(badCollect.status === 403, `Expected 403 for wrong code, got ${badCollect.status}`);
 
-  const collected = await req(`/claims/${claimId}/collect`, {
+  const collected = await req(apiUrl, `/claims/${claimId}/collect`, {
     method: 'POST',
     body: JSON.stringify({ claimCode: code })
   });
   assert(collected.status === 200 && collected.data.claim.status === 'COLLECTED', 'Expected status COLLECTED');
 
-  const cancelAfterCollect = await req(`/claims/${claimId}/cancel`, {
+  const cancelAfterCollect = await req(apiUrl, `/claims/${claimId}/cancel`, {
     method: 'POST',
     body: JSON.stringify({ claimCode: code })
   });
@@ -120,14 +131,14 @@ async function main() {
     `Expected 409 when cancelling COLLECTED pickup, got ${cancelAfterCollect.status}`
   );
 
-  const delivered = await req(`/claims/${claimId}/deliver`, {
+  const delivered = await req(apiUrl, `/claims/${claimId}/deliver`, {
     method: 'POST',
     body: JSON.stringify({ claimCode: code })
   });
   assert(delivered.status === 200 && delivered.data.claim.status === 'DELIVERED', 'Expected status DELIVERED');
 
-  console.log('6. Testing CLAIMED -> CANCELLED stock restoration...');
-  const claim2 = await req('/claims', {
+  console.log('7. Testing CLAIMED -> CANCELLED stock restoration...');
+  const claim2 = await req(apiUrl, '/claims', {
     method: 'POST',
     body: JSON.stringify({
       pointId: 'pt-north-hall',
@@ -138,18 +149,18 @@ async function main() {
     })
   });
   assert(claim2.status === 201, 'Expected second claim 201');
-  const cancelled = await req(`/claims/${claim2.data.claim.claimId}/cancel`, {
+  const cancelled = await req(apiUrl, `/claims/${claim2.data.claim.claimId}/cancel`, {
     method: 'POST',
     body: JSON.stringify({ claimCode: claim2.data.claimCode })
   });
   assert(cancelled.status === 200 && cancelled.data.claim.status === 'CANCELLED', 'Expected status CANCELLED');
 
-  const board2 = await req('/board');
+  const board2 = await req(apiUrl, '/board');
   const hall = board2.data.points.find((p) => p.pointId === 'pt-north-hall');
   assert(hall.blanketsAvailable === 12 && hall.jacketsAvailable === 6, 'Stock should restore after cancel');
 
-  console.log('7. Restoring clean demo board...');
-  await req('/seed', { method: 'POST' });
+  console.log('8. Restoring clean demo board via local seed script...');
+  await seedDatabase(stack);
 
   console.log('ALL LIVE CONCURRENCY, PRIVACY, AND STATE-MACHINE CHECKS PASSED!');
 }

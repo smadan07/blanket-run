@@ -31,7 +31,7 @@ React + Vite (AWS Amplify Hosting)
 Amazon API Gateway (HTTP API)
         │
         ▼
-AWS Lambda (Node.js 20 — board, claim, collect, deliver, cancel, seed)
+AWS Lambda (Node.js 20 — board, claim, collect, deliver, cancel)
         │ TransactWriteItems & ConditionExpression
         ▼
 Amazon DynamoDB (PAY_PER_REQUEST)
@@ -53,7 +53,7 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 ## Code Walkthrough (Easy to Explain)
 
 ### Backend (`backend/`)
-- `template.yaml` — AWS SAM / CloudFormation template defining the HTTP API Gateway, 3 DynamoDB tables, and 6 Lambda functions with least-privilege DynamoDB policies.
+- `template.yaml` — AWS SAM / CloudFormation template defining the HTTP API Gateway, 3 DynamoDB tables, and 5 Lambda functions with least-privilege DynamoDB policies.
 - `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient` setup, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, and `toPublicClaim()` (strips `claimCodeHash` before returning any claim).
 - `src/lib/validation.mjs` — Validates whole non-negative integers (`blankets + jackets > 0`), volunteer name length, and claim code presence.
 - `src/lib/http.mjs` — Standard JSON response and safe request-body parser.
@@ -62,7 +62,7 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 - `src/handlers/collect.mjs` — `POST /claims/{id}/collect`. Atomically transitions `CLAIMED -> COLLECTED` if `claimCodeHash` matches.
 - `src/handlers/deliver.mjs` — `POST /claims/{id}/deliver`. Runs a 2-table `TransactWriteCommand` (`COLLECTED -> DELIVERED` and increments shelter delivered counts).
 - `src/handlers/cancel.mjs` — `POST /claims/{id}/cancel`. Runs a 3-table `TransactWriteCommand` (`CLAIMED -> CANCELLED` and restores point stock + shelter need). Enforces cancel-only-while-`CLAIMED`.
-- `src/handlers/seed.mjs` — `POST /seed`. Resets fictional winter demo locations across *North Station*, *Old Town*, and *Riverside*.
+- `scripts/seed.mjs` — Local-only AWS CLI seed script that resolves table names from CloudFormation and loads/resets fictional winter demo locations across *North Station*, *Old Town*, and *Riverside* (never exposed as a public HTTP route).
 
 ### Frontend (`frontend/`)
 - `src/api.js` — Fetch wrapper for the API Gateway endpoints using `VITE_API_URL`.
@@ -81,9 +81,11 @@ npm install
 npm test
 ```
 
-### 2. Live Two-Claims-At-Once Concurrency & Privacy Test
+### 2. Local Seed Script & Live Two-Claims-At-Once Concurrency Test
 ```powershell
-node backend/scripts/test-concurrency.mjs https://mv1b7kwv32.execute-api.us-east-1.amazonaws.com
+cd backend
+npm run seed
+npm run test:live
 ```
 This fires two simultaneous `POST /claims` requests via `Promise.all` for the last 4 blankets at *Snowbell Roasters Depot*, verifying:
 - One succeeds (`201`) and one gets rejected (`409 Conflict`).

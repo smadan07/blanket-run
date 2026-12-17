@@ -1,6 +1,6 @@
 # Blanket Run — Demo Video Script (Target: ~2 min 30 sec)
 
-> **Before recording:** Click **Reset Demo Data** on https://prod.d2onp7pksnac5f.amplifyapp.com so the board starts fresh. Optionally keep a second browser tab (or terminal ready to run `test-concurrency.mjs`) open for the live race-condition demo.
+> **Before recording:** Run `npm run seed` inside `backend/` so the DynamoDB tables start with clean demo data. Optionally keep a second browser tab (or terminal ready to run `npm run test:live`) open for the live race-condition demo.
 
 ---
 
@@ -28,8 +28,8 @@
 
 ### 1:15 – 1:55 | Stopping Double-Claims (Two Claims at Once)
 **On screen:** Either:
-- **Option A (Two browser tabs side-by-side):** Reset demo data, select *Snowbell Roasters Depot* (`4` blankets) in both tabs, click **Claim** for `4` blankets in Tab 1 then Tab 2 → Tab 1 gets a code, Tab 2 shows the red `409 Conflict` banner and refreshes stock to `0`.
-- **Option B (Terminal live test):** Run `node backend/scripts/test-concurrency.mjs https://mv1b7kwv32.execute-api.us-east-1.amazonaws.com` and highlight `Volunteer A -> HTTP 201` and `Volunteer B -> HTTP 409`.
+- **Option A (Two browser tabs side-by-side):** After running `npm run seed` locally, select *Snowbell Roasters Depot* (`4` blankets) in both tabs, click **Claim** for `4` blankets in Tab 1 then Tab 2 → Tab 1 gets a code, Tab 2 shows the red `409 Conflict` banner and refreshes stock to `0`.
+- **Option B (Terminal live test):** Run `npm run test:live` inside `backend/` and highlight `Volunteer A -> HTTP 201` and `Volunteer B -> HTTP 409`.
 
 **Say:**
 > "What if two volunteers try to claim the last 4 blankets at the exact same millisecond? Here we fire two simultaneous `POST /claims` requests against our live AWS API. Volunteer A gets `201 Created` with a claim code, and Volunteer B gets `409 Conflict`—remaining stock stays at zero and never goes negative."
