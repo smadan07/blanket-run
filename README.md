@@ -31,7 +31,7 @@ React + Vite (AWS Amplify Hosting)
 Amazon API Gateway (HTTP API)
         │
         ▼
-AWS Lambda (Node.js 20 — board, claim, collect, deliver, cancel)
+AWS Lambda (Node.js 24 — board, claim, collect, deliver, cancel)
         │ TransactWriteItems & ConditionExpression
         ▼
 Amazon DynamoDB (PAY_PER_REQUEST)
