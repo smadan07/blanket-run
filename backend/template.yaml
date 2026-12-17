@@ -1,0 +1,188 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run - Winter Hacks volunteer blanket & jacket coordination backend
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 10
+    MemorySize: 256
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        POINTS_TABLE: !Ref PointsTable
+        SHELTERS_TABLE: !Ref SheltersTable
+        CLAIMS_TABLE: !Ref ClaimsTable
+
+Resources:
+  BlanketRunApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+  PointsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pointId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pointId
+          KeyType: HASH
+
+  SheltersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: shelterId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: shelterId
+          KeyType: HASH
+
+  ClaimsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: claimId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: claimId
+          KeyType: HASH
+
+  BoardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/board.handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PointsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SheltersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClaimsTable
+      Events:
+        GetBoard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /board
+            Method: GET
+
+  ClaimFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/claim.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PointsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClaimsTable
+      Events:
+        CreateClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /claims
+            Method: POST
+
+  CollectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/collect.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClaimsTable
+      Events:
+        CollectClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /claims/{id}/collect
+            Method: POST
+
+  DeliverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/deliver.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClaimsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+      Events:
+        DeliverClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /claims/{id}/deliver
+            Method: POST
+
+  CancelFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/cancel.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PointsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClaimsTable
+      Events:
+        CancelClaim:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /claims/{id}/cancel
+            Method: POST
+
+  SeedFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/seed.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PointsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClaimsTable
+      Events:
+        SeedDemo:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /seed
+            Method: POST
+
+Outputs:
+  ApiBaseUrl:
+    Description: HTTP API Gateway base URL for the Blanket Run frontend
+    Value: !Sub "https://${BlanketRunApi}.execute-api.${AWS::Region}.amazonaws.com"
+  PointsTableName:
+    Value: !Ref PointsTable
+  SheltersTableName:
+    Value: !Ref SheltersTable
+  ClaimsTableName:
+    Value: !Ref ClaimsTable

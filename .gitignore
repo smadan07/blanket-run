@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+build/
+.aws-sam/
+samconfig.toml
+packaged.yaml
+*.zip
+
+# Environment & secrets (never commit keys or personal data)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+*.log
