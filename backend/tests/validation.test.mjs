@@ -8,6 +8,7 @@ import {
 } from '../src/lib/validation.mjs';
 import { hashClaimCode, toPublicClaim } from '../src/lib/db.mjs';
 import { verifyOrganiserCode } from '../src/lib/http.mjs';
+import { pickMostUrgentRun } from '../src/lib/scoring.mjs';
 
 test('validateClaimInput rejects negative, decimal, and both-zero quantities', () => {
   assert.equal(
@@ -142,4 +143,21 @@ test('verifyOrganiserCode requires matching configured ORGANISER_CODE', () => {
   } finally {
     process.env.ORGANISER_CODE = prev;
   }
+});
+
+test('pickMostUrgentRun scores same-area matches by deliverable items * urgency weight', () => {
+  const points = [
+    { pointId: 'pt-1', name: 'Depot A', areaName: 'Old Town', blanketsAvailable: 10, jacketsAvailable: 0 },
+    { pointId: 'pt-2', name: 'Depot B', areaName: 'North Station', blanketsAvailable: 6, jacketsAvailable: 2 }
+  ];
+  const shelters = [
+    { shelterId: 'sh-1', name: 'Shelter Low', areaName: 'Old Town', urgency: 'Low', blanketsNeeded: 10, jacketsNeeded: 0 },
+    { shelterId: 'sh-2', name: 'Shelter High', areaName: 'North Station', urgency: 'High', blanketsNeeded: 6, jacketsNeeded: 2 }
+  ];
+
+  // Old Town: 10 items * 1 (Low) = 10; North Station: 8 items * 3 (High) = 24
+  const best = pickMostUrgentRun(points, shelters);
+  assert.equal(best.shelterId, 'sh-2');
+  assert.equal(best.score, 24);
+  assert.equal(best.urgency, 'High');
 });

@@ -94,9 +94,10 @@ async function main() {
     'Winner must receive 6-char private claimCode'
   );
 
-  console.log('5. Checking GET /board stock accuracy and claimCode privacy...');
+  console.log('5. Checking GET /board stock accuracy, urgency card, and claimCode privacy...');
   const board1 = await req(apiUrl, '/board');
   assert(board1.status === 200, 'Expected GET /board 200');
+  assert(board1.data.mostUrgentRun && board1.data.mostUrgentRun.score > 0, 'Expected mostUrgentRun on board');
   const cafe = board1.data.points.find((p) => p.pointId === 'pt-north-cafe');
   const shelter = board1.data.shelters.find((s) => s.shelterId === 'sh-north-warmth');
   assert(cafe.blanketsAvailable === 0, `Expected 0 blankets left, got ${cafe.blanketsAvailable}`);

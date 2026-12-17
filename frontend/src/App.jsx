@@ -26,6 +26,7 @@ export default function App() {
     points: [],
     shelters: [],
     claims: [],
+    mostUrgentRun: null,
     impact: { blanketsDelivered: 0, jacketsDelivered: 0, activePickups: 0 }
   });
   const [selectedArea, setSelectedArea] = useState('');
@@ -151,6 +152,14 @@ export default function App() {
       setSelectedPointId(matchingPoint.pointId);
     }
     setSelectedShelterId(shelter.shelterId);
+  }
+
+  function handlePrefillUrgentRun(run) {
+    if (!run) return;
+    setSelectedPointId(run.pointId);
+    setSelectedShelterId(run.shelterId);
+    setBlankets(run.matchBlankets);
+    setJackets(run.matchJackets);
   }
 
   async function handleClaimSubmit(e) {
@@ -338,6 +347,35 @@ export default function App() {
         </div>
       )}
 
+      {board.mostUrgentRun && (
+        <section className="urgent-run-card" aria-label="Most urgent run">
+          <div className="urgent-run-main">
+            <div className="urgent-badges">
+              <span className="urgent-title-pill">★ Most Urgent Run</span>
+              <span className={`urgency-tag urgency-${board.mostUrgentRun.urgency}`}>
+                {board.mostUrgentRun.urgency} Urgency
+              </span>
+              <span className="area-tag">{board.mostUrgentRun.areaName}</span>
+            </div>
+            <div className="urgent-route">
+              {board.mostUrgentRun.pointName} → {board.mostUrgentRun.shelterName}
+            </div>
+            <div className="urgent-detail">
+              Can deliver <strong>{board.mostUrgentRun.matchBlankets} blankets</strong> &amp;{' '}
+              <strong>{board.mostUrgentRun.matchJackets} jackets</strong> right now · Score{' '}
+              <strong>{board.mostUrgentRun.score}</strong> ({board.mostUrgentRun.reason})
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-urgent"
+            onClick={() => handlePrefillUrgentRun(board.mostUrgentRun)}
+          >
+            Pre-fill This Run
+          </button>
+        </section>
+      )}
+
       <div className="main-grid">
         <div className="stack">
           <section className="section-card">
@@ -419,7 +457,9 @@ export default function App() {
                         <span className="area-tag">{shelter.areaName}</span>
                       </div>
                       {shelter.urgency && (
-                        <span className="urgency-tag">{shelter.urgency}</span>
+                        <span className={`urgency-tag urgency-${shelter.urgency}`}>
+                          {shelter.urgency} Urgency
+                        </span>
                       )}
                       <div className="hint-text">{shelter.notes}</div>
                       <div className="progress-wrap" title={`${pct}% fulfilled`}>

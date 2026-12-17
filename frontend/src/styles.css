@@ -305,6 +305,80 @@ body {
   margin-top: 4px;
 }
 
+.urgency-High {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.urgency-Medium {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.urgency-Low {
+  color: #065f46;
+  background: #d1fae5;
+}
+
+.urgent-run-card {
+  background: linear-gradient(135deg, #fffaf5 0%, #fff3f4 100%);
+  border: 1.5px solid #e7b5b9;
+  border-radius: 16px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  box-shadow: var(--shadow);
+}
+
+.urgent-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.urgent-title-pill {
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--cranberry);
+  color: #fff;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.urgent-route {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--pine-900);
+}
+
+.urgent-detail {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.btn-urgent {
+  border: none;
+  background: var(--pine-800);
+  color: #fff;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-urgent:hover {
+  background: var(--pine-900);
+}
+
 .counts-row {
   display: flex;
   flex-wrap: wrap;

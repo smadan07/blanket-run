@@ -1,6 +1,7 @@
 import { ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, TABLES, toPublicClaim } from '../lib/db.mjs';
 import { json } from '../lib/http.mjs';
+import { pickMostUrgentRun } from '../lib/scoring.mjs';
 
 async function scanAll(tableName, projection) {
   const items = [];
@@ -61,11 +62,16 @@ export async function handler(event) {
       .filter(byArea)
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
+    const filteredPoints = points.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
+    const filteredShelters = shelters.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
+    const mostUrgentRun = pickMostUrgentRun(filteredPoints, filteredShelters);
+
     return json(200, {
       areas,
-      points: points.filter(byArea).sort((a, b) => a.name.localeCompare(b.name)),
-      shelters: shelters.filter(byArea).sort((a, b) => a.name.localeCompare(b.name)),
+      points: filteredPoints,
+      shelters: filteredShelters,
       claims,
+      mostUrgentRun,
       impact: {
         blanketsDelivered,
         jacketsDelivered,
