@@ -202,6 +202,25 @@ Resources:
             Path: /shelters
             Method: POST
 
+  ExpireClaimsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/expire-claims.handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PointsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClaimsTable
+      Events:
+        EveryFiveMinutes:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Enabled: true
+
 Outputs:
   ApiBaseUrl:
     Description: HTTP API Gateway base URL for the Blanket Run frontend
@@ -212,3 +231,5 @@ Outputs:
     Value: !Ref SheltersTable
   ClaimsTableName:
     Value: !Ref ClaimsTable
+  ExpireClaimsFunctionName:
+    Value: !Ref ExpireClaimsFunction

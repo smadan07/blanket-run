@@ -30,7 +30,7 @@ export async function handler(event) {
       scanAll(TABLES.SHELTERS),
       scanAll(TABLES.CLAIMS, {
         ProjectionExpression:
-          'claimId, pointId, pointName, shelterId, shelterName, areaName, volunteerName, blankets, jackets, #status, createdAt, updatedAt',
+          'claimId, pointId, pointName, shelterId, shelterName, areaName, volunteerName, blankets, jackets, #status, createdAt, updatedAt, expiresAt',
         ExpressionAttributeNames: { '#status': 'status' }
       })
     ]);

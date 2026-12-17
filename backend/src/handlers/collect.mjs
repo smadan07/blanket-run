@@ -29,7 +29,7 @@ export async function handler(event) {
         Key: { claimId },
         UpdateExpression: 'SET #status = :collected, updatedAt = :now',
         ConditionExpression:
-          'attribute_exists(claimId) AND #status = :claimed AND claimCodeHash = :codeHash',
+          'attribute_exists(claimId) AND #status = :claimed AND claimCodeHash = :codeHash AND (attribute_not_exists(expiresAt) OR expiresAt > :now)',
         ExpressionAttributeNames: { '#status': 'status' },
         ExpressionAttributeValues: {
           ':claimed': 'CLAIMED',
@@ -52,6 +52,15 @@ export async function handler(event) {
       }
       if (existing.Item.claimCodeHash !== codeHash) {
         return json(403, { message: 'Incorrect private claim code.' });
+      }
+      if (
+        existing.Item.status === 'CLAIMED' &&
+        existing.Item.expiresAt &&
+        existing.Item.expiresAt <= now
+      ) {
+        return json(409, {
+          message: 'This pickup claim expired after 2 hours without collection.'
+        });
       }
       return json(409, {
         message: `Cannot mark collected because pickup status is ${existing.Item.status}.`

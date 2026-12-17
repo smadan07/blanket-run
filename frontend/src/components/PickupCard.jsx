@@ -1,14 +1,36 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const STEPS = ['CLAIMED', 'COLLECTED', 'DELIVERED'];
+
+function formatTimeLeft(expiresAt, nowMs) {
+  if (!expiresAt) return '';
+  const diffMs = Date.parse(expiresAt) - nowMs;
+  if (Number.isNaN(diffMs)) return '';
+  if (diffMs <= 0) return 'Hold expired — releasing stock soon';
+  const totalMinutes = Math.ceil(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours > 0) {
+    return `${hours}h ${mins}m left to collect`;
+  }
+  return `${mins}m left to collect`;
+}
 
 export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, busyId }) {
   const [manualCode, setManualCode] = useState('');
   const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const activeCode = savedCode || manualCode.trim().toUpperCase();
   const isBusy = busyId === claim.claimId;
   const canAct = claim.status === 'CLAIMED' || claim.status === 'COLLECTED';
   const stepIndex = STEPS.indexOf(claim.status);
+  const timeLeft = claim.status === 'CLAIMED' ? formatTimeLeft(claim.expiresAt, nowMs) : '';
+
+  useEffect(() => {
+    if (claim.status !== 'CLAIMED' || !claim.expiresAt) return undefined;
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [claim.status, claim.expiresAt]);
 
   function handleCopy() {
     if (!savedCode || !navigator.clipboard) return;
@@ -33,7 +55,9 @@ export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, b
         Volunteer: <strong>{claim.volunteerName}</strong> · {claim.blankets} blankets, {claim.jackets} jackets
       </div>
 
-      {claim.status !== 'CANCELLED' && (
+      {timeLeft && <div className="time-left-pill">⏳ {timeLeft}</div>}
+
+      {claim.status !== 'CANCELLED' && claim.status !== 'EXPIRED' && (
         <div className="mini-steps" aria-label="Pickup progress">
           {STEPS.map((step, idx) => (
             <span

@@ -42,7 +42,9 @@ export async function handler(event) {
     const claimId = `clm_${crypto.randomUUID().slice(0, 8)}`;
     const claimCode = generateClaimCode(6);
     const claimCodeHash = hashClaimCode(claimCode);
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + 2 * 60 * 60 * 1000).toISOString();
 
     const claimItem = {
       claimId,
@@ -57,7 +59,8 @@ export async function handler(event) {
       status: 'CLAIMED',
       claimCodeHash,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      expiresAt
     };
 
     await ddb.send(
