@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { buildPickupShareUrl } from '../utils/whatsapp.js';
 
 const STEPS = ['CLAIMED', 'COLLECTED', 'DELIVERED'];
 
@@ -23,8 +24,10 @@ export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, b
   const activeCode = savedCode || manualCode.trim().toUpperCase();
   const isBusy = busyId === claim.claimId;
   const canAct = claim.status === 'CLAIMED' || claim.status === 'COLLECTED';
+  const isMyPickup = Boolean(savedCode);
   const stepIndex = STEPS.indexOf(claim.status);
   const timeLeft = claim.status === 'CLAIMED' ? formatTimeLeft(claim.expiresAt, nowMs) : '';
+  const shareUrl = isMyPickup ? buildPickupShareUrl(claim, timeLeft) : '';
 
   useEffect(() => {
     if (claim.status !== 'CLAIMED' || !claim.expiresAt) return undefined;
@@ -82,9 +85,9 @@ export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, b
         </div>
       )}
 
-      {canAct && (
+      {(canAct || isMyPickup) && (
         <div className="pickup-actions">
-          {!savedCode && (
+          {canAct && !savedCode && (
             <input
               className="code-input"
               type="text"
@@ -125,6 +128,17 @@ export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, b
             >
               {isBusy ? 'Updating...' : 'Mark Delivered'}
             </button>
+          )}
+
+          {isMyPickup && (
+            <a
+              className="btn-whatsapp"
+              href={shareUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Share on WhatsApp
+            </a>
           )}
         </div>
       )}

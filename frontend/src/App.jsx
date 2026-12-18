@@ -8,6 +8,7 @@ import {
 } from './api.js';
 import { PickupCard } from './components/PickupCard.jsx';
 import { OrganiserPanel } from './components/OrganiserPanel.jsx';
+import { buildShelterShareUrl } from './utils/whatsapp.js';
 
 const CODES_STORAGE_KEY = 'blanket_run_claim_codes_v1';
 const NAME_STORAGE_KEY = 'blanket_run_volunteer_name_v1';
@@ -479,18 +480,31 @@ export default function App() {
                             Needs {shelter.jacketsNeeded} jackets
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          className="btn-small"
-                          disabled={!stillNeeds || !canMatch}
-                          onClick={() => handleSelectShelter(shelter)}
-                        >
-                          {!stillNeeds
-                            ? 'Fulfilled'
-                            : !canMatch
-                              ? 'No stock in area'
-                              : 'Deliver here'}
-                        </button>
+                        <div className="card-btn-row">
+                          <a
+                            className="btn-whatsapp"
+                            href={buildShelterShareUrl(
+                              shelter,
+                              typeof window !== 'undefined' ? window.location.origin : ''
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Share on WhatsApp
+                          </a>
+                          <button
+                            type="button"
+                            className="btn-small"
+                            disabled={!stillNeeds || !canMatch}
+                            onClick={() => handleSelectShelter(shelter)}
+                          >
+                            {!stillNeeds
+                              ? 'Fulfilled'
+                              : !canMatch
+                                ? 'No stock in area'
+                                : 'Deliver here'}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );

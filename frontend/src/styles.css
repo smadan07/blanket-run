@@ -424,6 +424,32 @@ body {
   color: #fff;
 }
 
+.card-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-whatsapp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  background: #15803d;
+  color: #fff;
+  padding: 7px 11px;
+  min-height: 34px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.btn-whatsapp:hover {
+  background: #166534;
+}
+
 .claim-panel {
   position: sticky;
   top: 16px;
