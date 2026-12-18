@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cleanAreaText,
+  normalizeAreaName,
   validateClaimCode,
   validateClaimInput,
   validatePointInput,
@@ -160,4 +162,32 @@ test('pickMostUrgentRun scores same-area matches by deliverable items * urgency 
   assert.equal(best.shelterId, 'sh-2');
   assert.equal(best.score, 24);
   assert.equal(best.urgency, 'High');
+});
+
+test('normalizeAreaName trims, collapses spaces, and reuses existing casing', () => {
+  const existing = ['North Station', 'Old Town', 'Riverside'];
+
+  assert.equal(normalizeAreaName('north station', existing), 'North Station');
+  assert.equal(normalizeAreaName(' North  Station ', existing), 'North Station');
+  assert.equal(normalizeAreaName('  cedar   hill  ', existing), 'cedar hill');
+  assert.equal(cleanAreaText('  Oak   Park '), 'Oak Park');
+
+  // Validation rejects single-char names after trimming/collapsing spaces.
+  assert.equal(
+    validatePointInput({
+      name: 'Depot',
+      areaName: '  A  ',
+      blanketsAvailable: 2,
+      jacketsAvailable: 0
+    }).ok,
+    false
+  );
+  const validPt = validatePointInput({
+    name: 'Depot',
+    areaName: '  North   Station ',
+    blanketsAvailable: 2,
+    jacketsAvailable: 0
+  });
+  assert.equal(validPt.ok, true);
+  assert.equal(validPt.value.areaName, 'North Station');
 });

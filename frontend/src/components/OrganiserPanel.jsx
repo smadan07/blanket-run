@@ -1,7 +1,48 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPoint, createShelter } from '../api.js';
+import { normalizeAreaName } from '../utils/area.js';
 
 const ORG_CODE_STORAGE_KEY = 'blanket_run_org_code_v1';
+const NEW_AREA_OPTION = '__new__';
+
+function AreaField({ id, areas, selectedArea, customArea, onSelectChange, onCustomChange }) {
+  return (
+    <>
+      <div className="form-group">
+        <label htmlFor={id}>Area Name</label>
+        <select
+          id={id}
+          value={selectedArea}
+          onChange={(e) => onSelectChange(e.target.value)}
+          required
+        >
+          {areas.map((area) => (
+            <option key={area} value={area}>
+              {area}
+            </option>
+          ))}
+          <option value={NEW_AREA_OPTION}>Add new area...</option>
+        </select>
+      </div>
+
+      {selectedArea === NEW_AREA_OPTION && (
+        <div className="form-group">
+          <label htmlFor={`${id}-custom`}>New Area Name</label>
+          <input
+            id={`${id}-custom`}
+            type="text"
+            minLength={2}
+            maxLength={40}
+            placeholder="e.g. Maple Hill"
+            value={customArea}
+            onChange={(e) => onCustomChange(e.target.value)}
+            required
+          />
+        </div>
+      )}
+    </>
+  );
+}
 
 export function OrganiserPanel({ areas, onCreated, onClose }) {
   const [tab, setTab] = useState('point');
@@ -13,33 +54,59 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
 
   // Point fields
   const [pointName, setPointName] = useState('');
-  const [pointArea, setPointArea] = useState(areas[0] || '');
+  const [pointAreaChoice, setPointAreaChoice] = useState(areas[0] || NEW_AREA_OPTION);
+  const [pointNewArea, setPointNewArea] = useState('');
   const [addressHint, setAddressHint] = useState('');
   const [blanketsAvailable, setBlanketsAvailable] = useState(5);
   const [jacketsAvailable, setJacketsAvailable] = useState(2);
 
   // Shelter fields
   const [shelterName, setShelterName] = useState('');
-  const [shelterArea, setShelterArea] = useState(areas[0] || '');
+  const [shelterAreaChoice, setShelterAreaChoice] = useState(areas[0] || NEW_AREA_OPTION);
+  const [shelterNewArea, setShelterNewArea] = useState('');
   const [urgency, setUrgency] = useState('High');
   const [notes, setNotes] = useState('');
   const [blanketsNeeded, setBlanketsNeeded] = useState(6);
   const [jacketsNeeded, setJacketsNeeded] = useState(4);
+
+  useEffect(() => {
+    if (areas.length > 0 && !areas.includes(pointAreaChoice) && pointAreaChoice !== NEW_AREA_OPTION) {
+      setPointAreaChoice(areas[0]);
+    }
+    if (areas.length > 0 && !areas.includes(shelterAreaChoice) && shelterAreaChoice !== NEW_AREA_OPTION) {
+      setShelterAreaChoice(areas[0]);
+    }
+  }, [areas, pointAreaChoice, shelterAreaChoice]);
 
   function updateCode(value) {
     setOrganiserCode(value);
     sessionStorage.setItem(ORG_CODE_STORAGE_KEY, value);
   }
 
+  function resolveArea(choice, customText) {
+    const raw = choice === NEW_AREA_OPTION ? customText : choice;
+    const normalized = normalizeAreaName(raw, areas);
+    if (normalized.length < 2 || normalized.length > 40) {
+      return { ok: false, message: 'Area name must be 2 to 40 characters.' };
+    }
+    return { ok: true, areaName: normalized };
+  }
+
   async function handlePointSubmit(e) {
     e.preventDefault();
     setError('');
+    const resolved = resolveArea(pointAreaChoice, pointNewArea);
+    if (!resolved.ok) {
+      setError(resolved.message);
+      return;
+    }
+
     setSaving(true);
     try {
       const res = await createPoint(
         {
           name: pointName,
-          areaName: pointArea,
+          areaName: resolved.areaName,
           addressHint,
           blanketsAvailable: Number(blanketsAvailable),
           jacketsAvailable: Number(jacketsAvailable)
@@ -48,6 +115,8 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
       );
       setPointName('');
       setAddressHint('');
+      setPointNewArea('');
+      setPointAreaChoice(res.point.areaName);
       await onCreated(`Added collection point "${res.point.name}" in ${res.point.areaName}.`);
     } catch (err) {
       setError(err.message);
@@ -59,12 +128,18 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
   async function handleShelterSubmit(e) {
     e.preventDefault();
     setError('');
+    const resolved = resolveArea(shelterAreaChoice, shelterNewArea);
+    if (!resolved.ok) {
+      setError(resolved.message);
+      return;
+    }
+
     setSaving(true);
     try {
       const res = await createShelter(
         {
           name: shelterName,
-          areaName: shelterArea,
+          areaName: resolved.areaName,
           urgency,
           notes,
           blanketsNeeded: Number(blanketsNeeded),
@@ -74,6 +149,8 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
       );
       setShelterName('');
       setNotes('');
+      setShelterNewArea('');
+      setShelterAreaChoice(res.shelter.areaName);
       await onCreated(`Added shelter request "${res.shelter.name}" in ${res.shelter.areaName}.`);
     } catch (err) {
       setError(err.message);
@@ -133,12 +210,6 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
 
       {error && <div className="banner error">{error}</div>}
 
-      <datalist id="area-suggestions">
-        {areas.map((a) => (
-          <option key={a} value={a} />
-        ))}
-      </datalist>
-
       {tab === 'point' ? (
         <form onSubmit={handlePointSubmit} className="org-grid">
           <div className="form-group">
@@ -155,20 +226,14 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
             />
           </div>
 
-          <div className="form-group">
-            <label htmlFor="org-point-area">Area Name</label>
-            <input
-              id="org-point-area"
-              type="text"
-              list="area-suggestions"
-              minLength={2}
-              maxLength={40}
-              placeholder="e.g. North Station"
-              value={pointArea}
-              onChange={(e) => setPointArea(e.target.value)}
-              required
-            />
-          </div>
+          <AreaField
+            id="org-point-area"
+            areas={areas}
+            selectedArea={pointAreaChoice}
+            customArea={pointNewArea}
+            onSelectChange={setPointAreaChoice}
+            onCustomChange={setPointNewArea}
+          />
 
           <div className="form-group">
             <label htmlFor="org-point-hint">Drop-off Note (Optional)</label>
@@ -229,20 +294,14 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
             />
           </div>
 
-          <div className="form-group">
-            <label htmlFor="org-shelter-area">Area Name</label>
-            <input
-              id="org-shelter-area"
-              type="text"
-              list="area-suggestions"
-              minLength={2}
-              maxLength={40}
-              placeholder="e.g. North Station"
-              value={shelterArea}
-              onChange={(e) => setShelterArea(e.target.value)}
-              required
-            />
-          </div>
+          <AreaField
+            id="org-shelter-area"
+            areas={areas}
+            selectedArea={shelterAreaChoice}
+            customArea={shelterNewArea}
+            onSelectChange={setShelterAreaChoice}
+            onCustomChange={setShelterNewArea}
+          />
 
           <div className="org-qty-row">
             <div className="form-group">

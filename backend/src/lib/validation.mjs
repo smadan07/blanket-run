@@ -1,5 +1,20 @@
 export const URGENCY_LEVELS = ['High', 'Medium', 'Low'];
 
+export function cleanAreaText(raw) {
+  return typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+}
+
+export function normalizeAreaName(raw, existingAreas = []) {
+  const cleaned = cleanAreaText(raw);
+  if (!cleaned) return '';
+
+  const target = cleaned.toLowerCase();
+  const match = existingAreas.find(
+    (area) => cleanAreaText(area).toLowerCase() === target
+  );
+  return match ? cleanAreaText(match) : cleaned;
+}
+
 export function isWholeNonNegative(value) {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
@@ -54,7 +69,7 @@ export function validatePointInput(body) {
   }
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const areaName = typeof body.areaName === 'string' ? body.areaName.trim() : '';
+  const areaName = cleanAreaText(body.areaName);
   const addressHint = typeof body.addressHint === 'string' ? body.addressHint.trim() : '';
   const blanketsAvailable = body.blanketsAvailable ?? 0;
   const jacketsAvailable = body.jacketsAvailable ?? 0;
@@ -93,7 +108,7 @@ export function validateShelterInput(body) {
   }
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const areaName = typeof body.areaName === 'string' ? body.areaName.trim() : '';
+  const areaName = cleanAreaText(body.areaName);
   const urgency = typeof body.urgency === 'string' ? body.urgency.trim() : 'Medium';
   const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
   const blanketsNeeded = body.blanketsNeeded ?? 0;

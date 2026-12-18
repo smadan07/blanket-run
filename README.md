@@ -63,7 +63,8 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 ### Backend (`backend/`)
 - `template.yaml` — AWS SAM / CloudFormation template (`nodejs24.x` runtime) defining HTTP API Gateway, 3 DynamoDB tables, 7 HTTP Lambda functions, the `OrganiserCode` (`NoEcho: true`) parameter, and the 5-minute EventBridge scheduled `ExpireClaimsFunction`.
 - `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient`, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, and `toPublicClaim()` (strips `claimCodeHash` before returning any claim).
-- `src/lib/validation.mjs` — Server validation for claims, private claim codes, collection point stock, and shelter requests (`High` / `Medium` / `Low` urgency, whole non-negative integers, not both zero).
+- `src/lib/validation.mjs` — Server validation for claims, private claim codes, collection point stock, shelter requests (`High` / `Medium` / `Low` urgency, whole non-negative integers, not both zero), and `normalizeAreaName()` (trims, collapses spaces, reuses existing area casing, enforces 2–40 characters).
+- `src/lib/areas.mjs` — Scans existing `areaName` values across `PointsTable` and `SheltersTable` so `create-point` and `create-shelter` normalize new area names case-insensitively against live board areas.
 - `src/lib/scoring.mjs` — Simple, deterministic scoring (`matchedItems × urgencyWeight`, `High=3, Medium=2, Low=1`) returning `mostUrgentRun` for the board.
 - `src/lib/http.mjs` — JSON response helpers, safe body parsing, and constant-time (`crypto.timingSafeEqual`) `verifyOrganiserCode()` check.
 - `src/handlers/board.mjs` — `GET /board` (optional `?area=`). Uses a DynamoDB `ProjectionExpression` (never reads `claimCodeHash`) and attaches `mostUrgentRun`.
@@ -71,7 +72,7 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 - `src/handlers/collect.mjs` — `POST /claims/{id}/collect`. Atomically transitions `CLAIMED -> COLLECTED` if `claimCodeHash` matches and `expiresAt` has not passed.
 - `src/handlers/deliver.mjs` — `POST /claims/{id}/deliver`. Runs a 2-table `TransactWriteCommand` (`COLLECTED -> DELIVERED` and increments shelter delivered counts).
 - `src/handlers/cancel.mjs` — `POST /claims/{id}/cancel`. Runs a 3-table `TransactWriteCommand` (`CLAIMED -> CANCELLED` and restores point stock + shelter need). Enforces cancel-only-while-`CLAIMED`.
-- `src/handlers/create-point.mjs` & `src/handlers/create-shelter.mjs` — Organiser-code-protected `POST /points` and `POST /shelters` endpoints.
+- `src/handlers/create-point.mjs` & `src/handlers/create-shelter.mjs` — Organiser-code-protected `POST /points` and `POST /shelters` endpoints with server-side area normalization.
 - `src/handlers/expire-claims.mjs` — EventBridge-triggered Lambda running every 5 minutes to atomically expire uncollected `CLAIMED` runs older than 2 hours and restore stock + shelter need.
 - `scripts/seed.mjs` — Local-only AWS CLI seed script (no public `/seed` route exists).
 
@@ -79,7 +80,8 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 - `src/api.js` — Fetch wrapper for `GET /board`, `POST /claims`, transitions, and organiser creation routes.
 - `src/App.jsx` — Area filter pills, **Most Urgent Run** highlight card, Collection Points & Nearby Shelters cards (with urgency badges and fulfillment progress bars), area-matched Claim form with integer steppers, `My Pickups` / `All Runs` tabs, and quiet 30-second auto-refresh with `visibilitychange` pause/resume and stale-response protection.
 - `src/components/PickupCard.jsx` — Displays status badge, live countdown timer while `CLAIMED`, 3-step journey tracker (`Claimed -> Collected -> Delivered`), private claim code copy button (or manual code input on another device), and valid action buttons per state.
-- `src/components/OrganiserPanel.jsx` — Collapsible organiser-code-protected forms to create collection point stock and shelter needs.
+- `src/components/OrganiserPanel.jsx` — Collapsible organiser-code-protected forms to create collection point stock and shelter needs, with an existing-area dropdown plus `"Add new area..."` input and client-side area normalization.
+- `src/utils/area.js` — Area name normalization helper (`trim`, collapse repeated spaces, case-insensitive reuse of existing areas).
 - `src/utils/whatsapp.js` — Builds `https://wa.me/?text=...` share links for shelter requests and the user's own pickup cards (never exposing private claim codes).
 - `src/styles.css` — Mobile-first winter/festive theme (evergreen pine, snow cream, cranberry, and cedar teal).
 
@@ -87,11 +89,14 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 
 ## Running Tests, Seeding & Deploying
 
-### 1. Backend Unit Tests
+### 1. Unit Tests (Backend & Frontend Helpers)
 ```powershell
 cd backend
 npm install
 npm test
+
+cd ..\frontend
+node --test tests/*.test.mjs
 ```
 
 ### 2. Local Seed Script, Concurrency Test & Expiry Test

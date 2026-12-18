@@ -98,6 +98,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref PointsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SheltersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref SheltersTable
         - DynamoDBCrudPolicy:
@@ -152,6 +154,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref PointsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SheltersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref SheltersTable
         - DynamoDBCrudPolicy:
@@ -175,6 +179,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref PointsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SheltersTable
       Events:
         CreatePoint:
           Type: HttpApi
@@ -194,6 +200,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SheltersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PointsTable
       Events:
         CreateShelter:
           Type: HttpApi
@@ -210,6 +218,8 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref PointsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref SheltersTable
         - DynamoDBCrudPolicy:
             TableName: !Ref SheltersTable
         - DynamoDBCrudPolicy:
