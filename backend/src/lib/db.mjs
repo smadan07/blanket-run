@@ -32,9 +32,28 @@ export function hashClaimCode(code) {
     .digest('hex');
 }
 
-// Strip claimCodeHash so GET /board and API responses never leak private claim codes.
+export function toVolunteerInitials(name) {
+  if (typeof name !== 'string') return '';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  return parts
+    .map((part) => {
+      const firstChar = Array.from(part)[0];
+      return `${firstChar.toLocaleUpperCase()}.`;
+    })
+    .join('');
+}
+
+// Strip claimCodeHash and full volunteerName so public responses expose only initials.
 export function toPublicClaim(item) {
   if (!item) return null;
-  const { claimCodeHash, ...publicFields } = item;
-  return publicFields;
+  const { claimCodeHash, volunteerName, ...publicFields } = item;
+  const volunteerInitials =
+    volunteerName !== undefined
+      ? toVolunteerInitials(volunteerName)
+      : publicFields.volunteerInitials || '';
+  return {
+    ...publicFields,
+    volunteerInitials
+  };
 }

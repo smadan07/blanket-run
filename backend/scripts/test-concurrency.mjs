@@ -62,14 +62,14 @@ async function main() {
   const payloadA = {
     pointId: 'pt-north-cafe',
     shelterId: 'sh-north-warmth',
-    volunteerName: 'Maya',
+    volunteerName: 'Maya Rao',
     blankets: 4,
     jackets: 0
   };
   const payloadB = {
     pointId: 'pt-north-cafe',
     shelterId: 'sh-north-warmth',
-    volunteerName: 'Liam',
+    volunteerName: 'Liam Patel',
     blankets: 4,
     jackets: 0
   };
@@ -103,8 +103,19 @@ async function main() {
   assert(cafe.blanketsAvailable === 0, `Expected 0 blankets left, got ${cafe.blanketsAvailable}`);
   assert(shelter.blanketsNeeded === 6, `Expected 6 blankets needed, got ${shelter.blanketsNeeded}`);
   assert(
-    board1.data.claims.every((c) => !('claimCode' in c) && !('claimCodeHash' in c)),
-    'GET /board must NEVER expose claimCode or claimCodeHash'
+    board1.data.claims.every(
+      (c) => !('claimCode' in c) && !('claimCodeHash' in c) && !('volunteerName' in c)
+    ),
+    'GET /board must NEVER expose claimCode, claimCodeHash, or full volunteerName'
+  );
+  const boardJson = JSON.stringify(board1.data);
+  assert(
+    !boardJson.includes('Maya') && !boardJson.includes('Rao') && !boardJson.includes('Liam') && !boardJson.includes('Patel'),
+    'GET /board must NOT contain full volunteer names'
+  );
+  assert(
+    board1.data.claims.some((c) => c.volunteerInitials === 'M.R.' || c.volunteerInitials === 'L.P.'),
+    'GET /board claims should display initials'
   );
 
   const claimId = winner.claim.claimId;

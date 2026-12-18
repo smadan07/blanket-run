@@ -8,9 +8,10 @@ import {
   validatePointInput,
   validateShelterInput
 } from '../src/lib/validation.mjs';
-import { hashClaimCode, toPublicClaim } from '../src/lib/db.mjs';
+import { hashClaimCode, toPublicClaim, toVolunteerInitials } from '../src/lib/db.mjs';
 import { verifyOrganiserCode } from '../src/lib/http.mjs';
 import { pickMostUrgentRun } from '../src/lib/scoring.mjs';
+import { buildBoardPayload } from '../src/handlers/board.mjs';
 
 test('validateClaimInput rejects negative, decimal, and both-zero quantities', () => {
   assert.equal(
@@ -63,19 +64,82 @@ test('validateClaimInput rejects negative, decimal, and both-zero quantities', (
   });
 });
 
-test('toPublicClaim strips claimCodeHash and hashClaimCode is case-insensitive', () => {
+test('toPublicClaim strips claimCodeHash and full volunteerName, exposing only initials', () => {
   const hashA = hashClaimCode('ab12cd');
   const hashB = hashClaimCode('AB12CD');
   assert.equal(hashA, hashB);
 
   const pub = toPublicClaim({
     claimId: 'clm_1',
-    volunteerName: 'Asha',
+    volunteerName: 'Maya Rao',
     claimCodeHash: hashA,
     status: 'CLAIMED'
   });
   assert.equal('claimCodeHash' in pub, false);
+  assert.equal('volunteerName' in pub, false);
+  assert.equal(pub.volunteerInitials, 'M.R.');
   assert.equal(pub.claimId, 'clm_1');
+});
+
+test('toVolunteerInitials handles empty, single-name, extra spaces, and non-English names', () => {
+  assert.equal(toVolunteerInitials(''), '');
+  assert.equal(toVolunteerInitials('   '), '');
+  assert.equal(toVolunteerInitials(null), '');
+  assert.equal(toVolunteerInitials('Maya'), 'M.');
+  assert.equal(toVolunteerInitials('Maya Rao'), 'M.R.');
+  assert.equal(toVolunteerInitials('  maya   kumar   rao  '), 'M.K.R.');
+  assert.equal(toVolunteerInitials('José García'), 'J.G.');
+  assert.equal(toVolunteerInitials('Élodie   Müller'), 'É.M.');
+  assert.equal(toVolunteerInitials('अनिता शर्मा'), 'अ.श.');
+  assert.equal(toVolunteerInitials('张 伟'), '张.伟.');
+});
+
+test('GET /board payload contains no full volunteer names', () => {
+  const payload = buildBoardPayload({
+    points: [
+      {
+        pointId: 'pt-1',
+        name: 'Depot',
+        areaName: 'North Station',
+        blanketsAvailable: 5,
+        jacketsAvailable: 2
+      }
+    ],
+    shelters: [
+      {
+        shelterId: 'sh-1',
+        name: 'Shelter',
+        areaName: 'North Station',
+        urgency: 'High',
+        blanketsNeeded: 5,
+        jacketsNeeded: 2,
+        blanketsDelivered: 0,
+        jacketsDelivered: 0
+      }
+    ],
+    rawClaims: [
+      {
+        claimId: 'clm_1',
+        pointId: 'pt-1',
+        pointName: 'Depot',
+        shelterId: 'sh-1',
+        shelterName: 'Shelter',
+        areaName: 'North Station',
+        volunteerName: 'Maya Rao',
+        claimCodeHash: 'secret-hash',
+        blankets: 2,
+        jackets: 0,
+        status: 'CLAIMED'
+      }
+    ]
+  });
+
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes('Maya'), false);
+  assert.equal(serialized.includes('Rao'), false);
+  assert.equal(serialized.includes('volunteerName'), false);
+  assert.equal(serialized.includes('claimCodeHash'), false);
+  assert.equal(payload.claims[0].volunteerInitials, 'M.R.');
 });
 
 test('validateClaimCode requires non-empty code', () => {

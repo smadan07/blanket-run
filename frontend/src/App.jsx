@@ -22,7 +22,19 @@ function formatSecondsAgo(lastUpdatedAt, nowMs) {
 
 function loadSavedCodes() {
   try {
-    return JSON.parse(localStorage.getItem(CODES_STORAGE_KEY) || '{}');
+    const raw = JSON.parse(localStorage.getItem(CODES_STORAGE_KEY) || '{}');
+    const normalized = {};
+    for (const [id, entry] of Object.entries(raw || {})) {
+      if (typeof entry === 'string') {
+        normalized[id] = { code: entry, volunteerName: '' };
+      } else if (entry && typeof entry === 'object' && entry.code) {
+        normalized[id] = {
+          code: entry.code,
+          volunteerName: entry.volunteerName || ''
+        };
+      }
+    }
+    return normalized;
   } catch {
     return {};
   }
@@ -205,8 +217,11 @@ export default function App() {
     }
   }, [selectedPointId, selectedShelterId, maxBlankets, maxJackets, blankets, jackets]);
 
-  function saveCodeLocally(claimId, claimCode) {
-    const next = { ...savedCodes, [claimId]: claimCode };
+  function saveCodeLocally(claimId, claimCode, claimVolunteerName) {
+    const next = {
+      ...savedCodes,
+      [claimId]: { code: claimCode, volunteerName: claimVolunteerName }
+    };
     setSavedCodes(next);
     localStorage.setItem(CODES_STORAGE_KEY, JSON.stringify(next));
   }
@@ -261,7 +276,7 @@ export default function App() {
         jackets
       });
 
-      saveCodeLocally(res.claim.claimId, res.claimCode);
+      saveCodeLocally(res.claim.claimId, res.claimCode, cleanName);
       setPickupTab('mine');
       setBanner({
         type: 'success',
@@ -610,16 +625,19 @@ export default function App() {
 
             <form onSubmit={handleClaimSubmit}>
               <div className="form-group">
-                <label htmlFor="volunteer-name">Your Name / Initials</label>
+                <label htmlFor="volunteer-name">Your Name</label>
                 <input
                   id="volunteer-name"
                   type="text"
                   maxLength={40}
-                  placeholder="e.g. Maya R."
+                  placeholder="e.g. Maya Rao"
                   value={volunteerName}
                   onChange={(e) => setVolunteerName(e.target.value)}
                   required
                 />
+                <div className="field-hint">
+                  Only your initials (e.g. M.R.) appear on the public board.
+                </div>
               </div>
 
               <div className="form-group">
@@ -780,12 +798,17 @@ export default function App() {
                     : 'No volunteer runs yet — claim the first pickup above!'}
                 </div>
               ) : (
-                visibleClaims.map((claim) => (
-                  <PickupCard
-                    key={claim.claimId}
-                    claim={claim}
-                    savedCode={savedCodes[claim.claimId]}
-                    busyId={busyClaimId}
+                visibleClaims.map((claim) => {
+                  const savedEntry = savedCodes[claim.claimId];
+                  return (
+                    <PickupCard
+                      key={claim.claimId}
+                      claim={claim}
+                      savedCode={savedEntry?.code || ''}
+                      savedVolunteerName={
+                        pickupTab === 'mine' ? savedEntry?.volunteerName || '' : ''
+                      }
+                      busyId={busyClaimId}
                     onCollect={(id, code) =>
                       runTransition(
                         id,
@@ -811,7 +834,8 @@ export default function App() {
                       )
                     }
                   />
-                ))
+                  );
+                })
               )}
             </div>
           </section>

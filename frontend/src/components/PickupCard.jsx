@@ -17,7 +17,15 @@ function formatTimeLeft(expiresAt, nowMs) {
   return `${mins}m left to collect`;
 }
 
-export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, busyId }) {
+export function PickupCard({
+  claim,
+  savedCode,
+  savedVolunteerName,
+  onCollect,
+  onDeliver,
+  onCancel,
+  busyId
+}) {
   const [manualCode, setManualCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -55,7 +63,11 @@ export function PickupCard({ claim, savedCode, onCollect, onDeliver, onCancel, b
       </div>
 
       <div className="pickup-meta">
-        Volunteer: <strong>{claim.volunteerName}</strong> · {claim.blankets} blankets, {claim.jackets} jackets
+        Volunteer:{' '}
+        <strong>
+          {savedVolunteerName || claim.volunteerInitials || 'Volunteer'}
+        </strong>{' '}
+        · {claim.blankets} blankets, {claim.jackets} jackets
       </div>
 
       {timeLeft && <div className="time-left-pill">⏳ {timeLeft}</div>}

@@ -22,6 +22,51 @@ async function scanAll(tableName, projection) {
   return items;
 }
 
+export function buildBoardPayload({ points, shelters, rawClaims, areaFilter = '' }) {
+  const areaSet = new Set([
+    ...points.map((p) => p.areaName),
+    ...shelters.map((s) => s.areaName)
+  ]);
+  const areas = Array.from(areaSet).sort();
+
+  const byArea = (item) => !areaFilter || item.areaName === areaFilter;
+
+  // City-wide warmth impact totals always reflect real delivered & active data.
+  const blanketsDelivered = shelters.reduce(
+    (sum, s) => sum + (s.blanketsDelivered || 0),
+    0
+  );
+  const jacketsDelivered = shelters.reduce(
+    (sum, s) => sum + (s.jacketsDelivered || 0),
+    0
+  );
+  const activePickups = rawClaims.filter(
+    (c) => c.status === 'CLAIMED' || c.status === 'COLLECTED'
+  ).length;
+
+  const claims = rawClaims
+    .map(toPublicClaim)
+    .filter(byArea)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  const filteredPoints = points.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
+  const filteredShelters = shelters.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
+  const mostUrgentRun = pickMostUrgentRun(filteredPoints, filteredShelters);
+
+  return {
+    areas,
+    points: filteredPoints,
+    shelters: filteredShelters,
+    claims,
+    mostUrgentRun,
+    impact: {
+      blanketsDelivered,
+      jacketsDelivered,
+      activePickups
+    }
+  };
+}
+
 export async function handler(event) {
   try {
     const areaFilter = event?.queryStringParameters?.area?.trim() || '';
@@ -36,48 +81,7 @@ export async function handler(event) {
       })
     ]);
 
-    const areaSet = new Set([
-      ...points.map((p) => p.areaName),
-      ...shelters.map((s) => s.areaName)
-    ]);
-    const areas = Array.from(areaSet).sort();
-
-    const byArea = (item) => !areaFilter || item.areaName === areaFilter;
-
-    // City-wide warmth impact totals always reflect real delivered & active data.
-    const blanketsDelivered = shelters.reduce(
-      (sum, s) => sum + (s.blanketsDelivered || 0),
-      0
-    );
-    const jacketsDelivered = shelters.reduce(
-      (sum, s) => sum + (s.jacketsDelivered || 0),
-      0
-    );
-    const activePickups = rawClaims.filter(
-      (c) => c.status === 'CLAIMED' || c.status === 'COLLECTED'
-    ).length;
-
-    const claims = rawClaims
-      .map(toPublicClaim)
-      .filter(byArea)
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-
-    const filteredPoints = points.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
-    const filteredShelters = shelters.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
-    const mostUrgentRun = pickMostUrgentRun(filteredPoints, filteredShelters);
-
-    return json(200, {
-      areas,
-      points: filteredPoints,
-      shelters: filteredShelters,
-      claims,
-      mostUrgentRun,
-      impact: {
-        blanketsDelivered,
-        jacketsDelivered,
-        activePickups
-      }
-    });
+    return json(200, buildBoardPayload({ points, shelters, rawClaims, areaFilter }));
   } catch (err) {
     console.error('Board error:', err);
     return json(500, { message: 'Could not load the Blanket Run board.' });
