@@ -24,6 +24,7 @@ Volunteer groups collecting winter coats and blankets often coordinate over mess
    - **Auto-expiry:** Every 5 minutes, an Amazon EventBridge schedule invokes a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
 6. **Organiser Tools (Protected):** Organisers can open **+ Organiser Tools** to add new collection point stock (`POST /points`) or shelter requests (`POST /shelters`) using a server-verified organiser passkey (`x-organiser-code`) and strict server validation.
 7. **Share on WhatsApp:** Shelter request cards and your own pickup cards include a mobile-friendly **Share on WhatsApp** link (`https://wa.me/?text=...`) to rally nearby volunteers—without ever including your private claim code.
+8. **Quiet 30-Second Auto-Refresh:** The board refreshes silently every 30 seconds (pausing when the tab is hidden or while a claim/status update is running, and refreshing right away when you return to the tab) without resetting your form or scroll position, displaying `Updated X seconds ago` (or `Couldn't refresh, retrying` on failure).
 
 ---
 
@@ -76,7 +77,7 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 
 ### Frontend (`frontend/`)
 - `src/api.js` — Fetch wrapper for `GET /board`, `POST /claims`, transitions, and organiser creation routes.
-- `src/App.jsx` — Area filter pills, **Most Urgent Run** highlight card, Collection Points & Nearby Shelters cards (with urgency badges and fulfillment progress bars), area-matched Claim form with integer steppers, and `My Pickups` / `All Runs` tabs.
+- `src/App.jsx` — Area filter pills, **Most Urgent Run** highlight card, Collection Points & Nearby Shelters cards (with urgency badges and fulfillment progress bars), area-matched Claim form with integer steppers, `My Pickups` / `All Runs` tabs, and quiet 30-second auto-refresh with `visibilitychange` pause/resume and stale-response protection.
 - `src/components/PickupCard.jsx` — Displays status badge, live countdown timer while `CLAIMED`, 3-step journey tracker (`Claimed -> Collected -> Delivered`), private claim code copy button (or manual code input on another device), and valid action buttons per state.
 - `src/components/OrganiserPanel.jsx` — Collapsible organiser-code-protected forms to create collection point stock and shelter needs.
 - `src/utils/whatsapp.js` — Builds `https://wa.me/?text=...` share links for shelter requests and the user's own pickup cards (never exposing private claim codes).

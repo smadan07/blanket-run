@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   cancelClaim,
   collectClaim,
@@ -12,6 +12,13 @@ import { buildShelterShareUrl } from './utils/whatsapp.js';
 
 const CODES_STORAGE_KEY = 'blanket_run_claim_codes_v1';
 const NAME_STORAGE_KEY = 'blanket_run_volunteer_name_v1';
+const AUTO_REFRESH_MS = 30000;
+
+function formatSecondsAgo(lastUpdatedAt, nowMs) {
+  if (!lastUpdatedAt) return '';
+  const seconds = Math.max(0, Math.floor((nowMs - lastUpdatedAt) / 1000));
+  return `Updated ${seconds} ${seconds === 1 ? 'second' : 'seconds'} ago`;
+}
 
 function loadSavedCodes() {
   try {
@@ -47,22 +54,90 @@ export default function App() {
   const [savedCodes, setSavedCodes] = useState(loadSavedCodes);
   const [banner, setBanner] = useState(null);
   const [showOrganiser, setShowOrganiser] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const [bgRefreshFailed, setBgRefreshFailed] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const refreshBoard = useCallback(async (area = selectedArea) => {
-    setLoading(true);
+  const inFlightRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const selectedAreaRef = useRef(selectedArea);
+  const isActionBusyRef = useRef(false);
+  const prevPairRef = useRef('');
+
+  selectedAreaRef.current = selectedArea;
+  isActionBusyRef.current = submitting || busyClaimId !== '';
+
+  const refreshBoard = useCallback(async (area = selectedAreaRef.current, { silent = false } = {}) => {
+    if (silent) {
+      if (inFlightRef.current || isActionBusyRef.current || document.visibilityState === 'hidden') {
+        return;
+      }
+    }
+
+    const seq = ++requestSeqRef.current;
+    inFlightRef.current = true;
+    if (!silent) {
+      setLoading(true);
+    }
+
     try {
       const data = await fetchBoard(area);
+      // Ignore stale responses if the user switched areas or triggered a newer fetch.
+      if (seq !== requestSeqRef.current || area !== selectedAreaRef.current) {
+        return;
+      }
       setBoard(data);
+      setLastUpdatedAt(Date.now());
+      setBgRefreshFailed(false);
     } catch (err) {
-      setBanner({ type: 'error', text: err.message });
+      if (seq !== requestSeqRef.current) {
+        return;
+      }
+      if (silent) {
+        setBgRefreshFailed(true);
+      } else {
+        setBanner({ type: 'error', text: err.message });
+      }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        inFlightRef.current = false;
+        if (!silent) {
+          setLoading(false);
+        }
+      }
     }
-  }, [selectedArea]);
+  }, []);
 
   useEffect(() => {
     refreshBoard(selectedArea);
   }, [selectedArea, refreshBoard]);
+
+  // Quietly refresh every 30s while visible and idle; refresh immediately when tab becomes visible.
+  useEffect(() => {
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible' && !isActionBusyRef.current) {
+        refreshBoard(selectedAreaRef.current, { silent: true });
+      }
+    }, AUTO_REFRESH_MS);
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible' && !isActionBusyRef.current) {
+        refreshBoard(selectedAreaRef.current, { silent: true });
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [refreshBoard]);
+
+  // Update the "Updated X seconds ago" label smoothly every 2 seconds.
+  useEffect(() => {
+    const tickerId = setInterval(() => setNowMs(Date.now()), 2000);
+    return () => clearInterval(tickerId);
+  }, []);
 
   const availablePoints = useMemo(
     () => board.points.filter((p) => p.blanketsAvailable > 0 || p.jacketsAvailable > 0),
@@ -114,21 +189,21 @@ export default function App() {
     return Math.min(selectedPoint.jacketsAvailable, selectedShelter.jacketsNeeded);
   }, [selectedPoint, selectedShelter]);
 
-  // Keep steppers within live available/needed limits.
+  // Clamp only if live stock dropped below the current stepper value; never reset while editing.
   useEffect(() => {
-    setBlankets((prevB) => {
-      const clampedB = Math.max(0, Math.min(prevB, maxBlankets));
-      return clampedB;
-    });
-    setJackets((prevJ) => Math.max(0, Math.min(prevJ, maxJackets)));
+    setBlankets((prevB) => (prevB > maxBlankets ? maxBlankets : prevB));
+    setJackets((prevJ) => (prevJ > maxJackets ? maxJackets : prevJ));
   }, [maxBlankets, maxJackets]);
 
   useEffect(() => {
+    const pairKey = `${selectedPointId}|${selectedShelterId}`;
+    if (pairKey === prevPairRef.current) return;
+    prevPairRef.current = pairKey;
     if (blankets === 0 && jackets === 0) {
       if (maxBlankets > 0) setBlankets(1);
       else if (maxJackets > 0) setJackets(1);
     }
-  }, [selectedPointId, selectedShelterId, maxBlankets, maxJackets]);
+  }, [selectedPointId, selectedShelterId, maxBlankets, maxJackets, blankets, jackets]);
 
   function saveCodeLocally(claimId, claimCode) {
     const next = { ...savedCodes, [claimId]: claimCode };
@@ -243,22 +318,34 @@ export default function App() {
               Pick an area, claim a run, and track every drop-off without double-claiming.
             </p>
           </div>
-          <div className="hero-actions">
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setShowOrganiser((v) => !v)}
-            >
-              {showOrganiser ? 'Hide Organiser' : '+ Organiser Tools'}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => refreshBoard(selectedArea)}
-              disabled={loading}
-            >
-              {loading ? 'Refreshing...' : '↻ Refresh'}
-            </button>
+          <div className="hero-actions-wrap">
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowOrganiser((v) => !v)}
+              >
+                {showOrganiser ? 'Hide Organiser' : '+ Organiser Tools'}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => refreshBoard(selectedArea)}
+                disabled={loading}
+              >
+                {loading ? 'Refreshing...' : '↻ Refresh'}
+              </button>
+            </div>
+            {(bgRefreshFailed || lastUpdatedAt) && (
+              <div
+                className={`refresh-meta ${bgRefreshFailed ? 'is-error' : ''}`}
+                aria-live="polite"
+              >
+                {bgRefreshFailed
+                  ? "Couldn't refresh, retrying"
+                  : formatSecondsAgo(lastUpdatedAt, nowMs)}
+              </div>
+            )}
           </div>
         </div>
 

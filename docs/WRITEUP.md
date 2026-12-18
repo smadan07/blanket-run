@@ -20,6 +20,7 @@ During winter cold snaps and the festive season, local volunteer groups receive 
   - **Automatic Expiry:** Every 5 minutes, EventBridge triggers a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
 - **Organiser-Protected Creation Forms (`POST /points`, `POST /shelters`):** Organisers unlock **+ Organiser Tools** with a server-checked passkey (`x-organiser-code`) to add new collection point stock or shelter requests; demo seeding is restricted to a local AWS CLI script (`backend/scripts/seed.mjs`) with no public reset endpoint.
 - **One-Tap WhatsApp Sharing:** Each shelter card and each of the volunteer's own pickup cards includes a mobile-friendly **Share on WhatsApp** link (`https://wa.me/?text=...` via `encodeURIComponent`) containing only public details (never the private claim code).
+- **Quiet 30-Second Auto-Refresh:** The frontend polls `GET /board` every 30 seconds without showing a full-page spinner or resetting the claim form, pauses while the browser tab is hidden or a claim/status request is active, refreshes immediately when the tab returns to view, and drops stale out-of-order responses.
 
 ---
 

@@ -78,10 +78,27 @@ body {
   font-size: 14px;
 }
 
+.hero-actions-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
 .hero-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.refresh-meta {
+  font-size: 12px;
+  color: #cfe0d9;
+}
+
+.refresh-meta.is-error {
+  color: #fde68a;
+  font-weight: 600;
 }
 
 .btn-ghost {
@@ -797,5 +814,9 @@ button:disabled {
 @media (max-width: 520px) {
   .impact-strip {
     grid-template-columns: 1fr;
+  }
+
+  .hero-actions-wrap {
+    align-items: flex-start;
   }
 }
