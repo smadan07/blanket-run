@@ -10,7 +10,8 @@ export const ddb = DynamoDBDocumentClient.from(client, {
 export const TABLES = {
   POINTS: process.env.POINTS_TABLE,
   SHELTERS: process.env.SHELTERS_TABLE,
-  CLAIMS: process.env.CLAIMS_TABLE
+  CLAIMS: process.env.CLAIMS_TABLE,
+  WEATHER: process.env.WEATHER_TABLE
 };
 
 // Unambiguous uppercase letters/digits so volunteers never confuse O/0 or I/1.

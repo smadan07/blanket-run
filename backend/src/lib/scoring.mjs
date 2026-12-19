@@ -13,8 +13,8 @@ export function normalizeUrgency(raw) {
 }
 
 // Simple, explainable rule:
-// score = deliverable items in the same area * urgency weight (High=3, Medium=2, Low=1).
-export function pickMostUrgentRun(points, shelters) {
+// score = deliverable items in the same area * urgency weight (High=3, Medium=2, Low=1) * cold-wave boost.
+export function pickMostUrgentRun(points, shelters, areaWeatherMap = {}) {
   let best = null;
 
   for (const shelter of shelters) {
@@ -30,7 +30,21 @@ export function pickMostUrgentRun(points, shelters) {
 
       if (matchedItems <= 0) continue;
 
-      const score = matchedItems * weight;
+      const weather = areaWeatherMap[point.areaName] || null;
+      const coldMultiplier =
+        typeof weather?.multiplier === 'number' && weather.multiplier > 0
+          ? weather.multiplier
+          : 1.0;
+      const minTempC =
+        typeof weather?.minTempC === 'number' ? weather.minTempC : null;
+      const simulated = Boolean(weather?.simulated);
+
+      const score = Number((matchedItems * weight * coldMultiplier).toFixed(2));
+      const reason =
+        coldMultiplier > 1 && minTempC !== null
+          ? `${matchedItems} needed items in ${point.areaName} × ${weight} (${urgency} urgency) × ${coldMultiplier} cold boost (${minTempC}°C tonight${simulated ? ', simulated' : ''})`
+          : `${matchedItems} needed items available in ${point.areaName} × ${weight} (${urgency} urgency)`;
+
       const candidate = {
         pointId: point.pointId,
         pointName: point.name,
@@ -39,11 +53,14 @@ export function pickMostUrgentRun(points, shelters) {
         areaName: point.areaName,
         urgency,
         urgencyWeight: weight,
+        coldMultiplier,
+        minTempC,
+        simulated,
         matchBlankets,
         matchJackets,
         matchedItems,
         score,
-        reason: `${matchedItems} needed items available in ${point.areaName} × ${weight} (${urgency} urgency)`
+        reason
       };
 
       if (

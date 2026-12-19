@@ -97,7 +97,9 @@ export async function resolveStackConfig(stackName = process.env.STACK_NAME || '
     pointsTable: get('PointsTableName'),
     sheltersTable: get('SheltersTableName'),
     claimsTable: get('ClaimsTableName'),
+    weatherTable: get('WeatherTableName'),
     expireFunctionName: get('ExpireClaimsFunctionName'),
+    weatherSyncFunctionName: get('WeatherSyncFunctionName'),
     proofsBucketName: get('ProofsBucketName'),
     apiUrl: get('ApiBaseUrl')
   };

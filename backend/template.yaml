@@ -29,6 +29,7 @@ Globals:
         POINTS_TABLE: !Ref PointsTable
         SHELTERS_TABLE: !Ref SheltersTable
         CLAIMS_TABLE: !Ref ClaimsTable
+        WEATHER_TABLE: !Ref AreaWeatherTable
 
 Resources:
   BlanketRunApi:
@@ -85,6 +86,17 @@ Resources:
         - AttributeName: claimId
           KeyType: HASH
 
+  AreaWeatherTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: areaName
+          AttributeType: S
+      KeySchema:
+        - AttributeName: areaName
+          KeyType: HASH
+
   ProofsBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -126,6 +138,8 @@ Resources:
             TableName: !Ref SheltersTable
         - DynamoDBReadPolicy:
             TableName: !Ref ClaimsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref AreaWeatherTable
       Events:
         GetBoard:
           Type: HttpApi
@@ -210,6 +224,8 @@ Resources:
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ClaimsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref AreaWeatherTable
         - Statement:
             - Sid: AllowUploadProofObject
               Effect: Allow
@@ -236,6 +252,8 @@ Resources:
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ClaimsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref AreaWeatherTable
         - Statement:
             - Sid: AllowGetProofObject
               Effect: Allow
@@ -335,6 +353,22 @@ Resources:
             Schedule: rate(5 minutes)
             Enabled: true
 
+  WeatherSyncFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/sync-weather.handler
+      Timeout: 15
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AreaWeatherTable
+      Events:
+        EveryThreeHours:
+          Type: Schedule
+          Properties:
+            Schedule: rate(3 hours)
+            Enabled: true
+
 Outputs:
   ApiBaseUrl:
     Description: HTTP API Gateway base URL for the Blanket Run frontend
@@ -349,3 +383,7 @@ Outputs:
     Value: !Ref ExpireClaimsFunction
   ProofsBucketName:
     Value: !Ref ProofsBucket
+  WeatherTableName:
+    Value: !Ref AreaWeatherTable
+  WeatherSyncFunctionName:
+    Value: !Ref WeatherSyncFunction

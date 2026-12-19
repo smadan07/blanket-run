@@ -47,6 +47,8 @@ export default function App() {
     shelters: [],
     claims: [],
     mostUrgentRun: null,
+    areaWeather: [],
+    coldAlert: null,
     impact: { blanketsDelivered: 0, jacketsDelivered: 0, activePickups: 0 }
   });
   const [selectedArea, setSelectedArea] = useState('');
@@ -450,6 +452,22 @@ export default function App() {
         </div>
       )}
 
+      {board.coldAlert && (
+        <div className="banner cold-alert" role="status">
+          <div className="banner-content">
+            <strong>
+              ❄ Cold alert tonight: {board.coldAlert.minTempC}°C
+            </strong>
+            <span>
+              in {board.coldAlert.areaName} (×{board.coldAlert.multiplier} urgency boost)
+            </span>
+            {board.coldAlert.simulated && (
+              <span className="sim-pill">Simulated demo</span>
+            )}
+          </div>
+        </div>
+      )}
+
       {board.mostUrgentRun && (
         <section className="urgent-run-card" aria-label="Most urgent run">
           <div className="urgent-run-main">
@@ -459,6 +477,12 @@ export default function App() {
                 {board.mostUrgentRun.urgency} Urgency
               </span>
               <span className="area-tag">{board.mostUrgentRun.areaName}</span>
+              {board.mostUrgentRun.coldMultiplier > 1 && (
+                <span className="cold-pill">
+                  ❄ ×{board.mostUrgentRun.coldMultiplier} cold boost
+                  {board.mostUrgentRun.simulated ? ' (simulated)' : ''}
+                </span>
+              )}
             </div>
             <div className="urgent-route">
               {board.mostUrgentRun.pointName} → {board.mostUrgentRun.shelterName}

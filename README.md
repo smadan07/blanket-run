@@ -13,7 +13,7 @@ Volunteer groups collecting winter coats and blankets often coordinate over mess
 
 **Blanket Run** solves this in one mobile-friendly screen:
 1. **Pick a neighborhood (`areaName`)** to view local **Collection Points** (donated stock) and **Nearby Shelters** (remaining requests with `High` / `Medium` / `Low` urgency) side-by-side.
-2. **Spot the "Most Urgent Run"** highlighted at the top of the board using an explainable priority formula (`deliverable items in same area × urgency weight`, where `High = 3`, `Medium = 2`, `Low = 1`) with a one-tap **Pre-fill This Run** button.
+2. **Spot the "Most Urgent Run" & Cold-Wave Boost:** Highlighted at the top of the board using an explainable priority formula (`deliverable items × urgency weight × cold-wave multiplier`, where `High = 3`, `Medium = 2`, `Low = 1`, and forecast minimums `<= 4°C` apply `×1.5` or `<= 8°C` apply `×1.25`) with a one-tap **Pre-fill This Run** button and `"Cold alert tonight"` banner when triggered. Every 3 hours, EventBridge triggers `WeatherSyncFunction` to fetch keyless forecasts from Open-Meteo (`Asia/Kolkata`, keeping previous DynamoDB values on error).
 3. **Claim a pickup** matched within the same area using whole, non-negative quantities (server-enforced).
 4. **Lock stock atomically & receive a Private Claim Code** (returned once on `POST /claims`, stored as a SHA-256 hash in DynamoDB, and never exposed on `GET /board`).
 5. **Track the delivery lifecycle & 2-hour hold timer:**
@@ -48,7 +48,8 @@ Amazon DynamoDB (PAY_PER_REQUEST)                               Amazon S3 (Proof
   │                   jacketsAvailable)                           ├── Strict Amplify + localhost POST CORS
   ├── SheltersTable  (shelterId, areaName, urgency [High|Medium|Low], └── 7-day lifecycle auto-delete
   │                   blanketsNeeded, jacketsNeeded, blanketsDelivered, jacketsDelivered)
-  └── ClaimsTable    (claimId, pointId, shelterId, areaName, status, hasProof, claimCodeHash, expiresAt)
+  ├── ClaimsTable    (claimId, pointId, shelterId, areaName, status, hasProof, claimCodeHash, expiresAt)
+  └── AreaWeatherTable (areaName, minTempC, multiplier, simulated, updatedAt — synced every 3h via Open-Meteo)
 ```
 
 ### How Double-Claiming & Stale Holds Are Prevented
@@ -69,7 +70,10 @@ Amazon DynamoDB (PAY_PER_REQUEST)                               Amazon S3 (Proof
 - `src/lib/proofs.mjs` — Shared helpers for `proofs/<claimId>.jpg` keys, JPEG/1.5 MB `HeadObject` verification, and safe non-throwing `checkProofExists()`.
 - `src/lib/validation.mjs` — Server validation for claims, private claim codes, collection point stock, shelter requests (`High` / `Medium` / `Low` urgency, whole non-negative integers, not both zero), and `normalizeAreaName()` (trims, collapses spaces, reuses existing area casing, enforces 2–40 characters).
 - `src/lib/areas.mjs` — Scans existing `areaName` values across `PointsTable` and `SheltersTable` so `create-point` and `create-shelter` normalize new area names case-insensitively against live board areas.
-- `src/lib/scoring.mjs` — Simple, deterministic scoring (`matchedItems × urgencyWeight`, `High=3, Medium=2, Low=1`) returning `mostUrgentRun` for the board.
+- `src/lib/scoring.mjs` — Simple, deterministic scoring (`matchedItems × urgencyWeight × coldMultiplier`, `High=3, Medium=2, Low=1`) returning `mostUrgentRun` for the board.
+- `src/lib/weather.mjs` — Approximate area centre coordinates lookup (no personal data), Open-Meteo forecast client (`Asia/Kolkata`, 4.5s timeout), and `mapTempToColdBoost()` (`<=4°C → ×1.5`, `<=8°C → ×1.25`, else `×1.0`).
+- `src/handlers/sync-weather.mjs` — EventBridge-triggered Lambda (`rate(3 hours)`) updating `AreaWeatherTable` and preserving existing records if Open-Meteo errors.
+- `scripts/demo-cold-wave.mjs` — Local-only demo override script (`npm run demo:cold` / `--reset`) marking simulated cold alerts cleanly as `simulated: true`.
 - `src/lib/http.mjs` — JSON response helpers, safe body parsing, and constant-time (`crypto.timingSafeEqual`) `verifyOrganiserCode()` check.
 - `src/handlers/board.mjs` — `GET /board` (optional `?area=`). Uses `toPublicClaim` so neither `claimCodeHash` nor full `volunteerName` ever leaves the server (only initials like `M.R.`), and attaches `mostUrgentRun`.
 - `src/handlers/claim.mjs` — `POST /claims`. Verifies same-area match on the server, runs the 3-table `TransactWriteCommand`, sets 2-hour `expiresAt`, and returns `{ claim, claimCode }` only to the creator.

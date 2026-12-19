@@ -22,7 +22,13 @@ async function scanAll(tableName, projection) {
   return items;
 }
 
-export function buildBoardPayload({ points, shelters, rawClaims, areaFilter = '' }) {
+export function buildBoardPayload({
+  points,
+  shelters,
+  rawClaims,
+  weatherItems = [],
+  areaFilter = ''
+}) {
   const areaSet = new Set([
     ...points.map((p) => p.areaName),
     ...shelters.map((s) => s.areaName)
@@ -30,6 +36,13 @@ export function buildBoardPayload({ points, shelters, rawClaims, areaFilter = ''
   const areas = Array.from(areaSet).sort();
 
   const byArea = (item) => !areaFilter || item.areaName === areaFilter;
+
+  const areaWeatherMap = {};
+  for (const w of weatherItems) {
+    if (w?.areaName) {
+      areaWeatherMap[w.areaName] = w;
+    }
+  }
 
   // City-wide warmth impact totals always reflect real delivered & active data.
   const blanketsDelivered = shelters.reduce(
@@ -51,7 +64,15 @@ export function buildBoardPayload({ points, shelters, rawClaims, areaFilter = ''
 
   const filteredPoints = points.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
   const filteredShelters = shelters.filter(byArea).sort((a, b) => a.name.localeCompare(b.name));
-  const mostUrgentRun = pickMostUrgentRun(filteredPoints, filteredShelters);
+  const mostUrgentRun = pickMostUrgentRun(filteredPoints, filteredShelters, areaWeatherMap);
+
+  const visibleWeather = weatherItems
+    .filter(byArea)
+    .sort((a, b) => a.areaName.localeCompare(b.areaName));
+
+  const coldAlerts = visibleWeather
+    .filter((w) => typeof w.multiplier === 'number' && w.multiplier > 1)
+    .sort((a, b) => (a.minTempC ?? 99) - (b.minTempC ?? 99));
 
   return {
     areas,
@@ -59,6 +80,8 @@ export function buildBoardPayload({ points, shelters, rawClaims, areaFilter = ''
     shelters: filteredShelters,
     claims,
     mostUrgentRun,
+    areaWeather: visibleWeather,
+    coldAlert: coldAlerts[0] || null,
     impact: {
       blanketsDelivered,
       jacketsDelivered,
@@ -71,17 +94,21 @@ export async function handler(event) {
   try {
     const areaFilter = event?.queryStringParameters?.area?.trim() || '';
 
-    const [points, shelters, rawClaims] = await Promise.all([
+    const [points, shelters, rawClaims, weatherItems] = await Promise.all([
       scanAll(TABLES.POINTS),
       scanAll(TABLES.SHELTERS),
       scanAll(TABLES.CLAIMS, {
         ProjectionExpression:
-          'claimId, pointId, pointName, shelterId, shelterName, areaName, volunteerName, blankets, jackets, hasProof, #status, createdAt, updatedAt, expiresAt',
+          'claimId, pointId, pointName, shelterId, shelterName, areaName, volunteerName, blankets, jackets, #status, hasProof, createdAt, updatedAt, expiresAt',
         ExpressionAttributeNames: { '#status': 'status' }
-      })
+      }),
+      TABLES.WEATHER ? scanAll(TABLES.WEATHER) : Promise.resolve([])
     ]);
 
-    return json(200, buildBoardPayload({ points, shelters, rawClaims, areaFilter }));
+    return json(
+      200,
+      buildBoardPayload({ points, shelters, rawClaims, weatherItems, areaFilter })
+    );
   } catch (err) {
     console.error('Board error:', err);
     return json(500, { message: 'Could not load the Blanket Run board.' });
