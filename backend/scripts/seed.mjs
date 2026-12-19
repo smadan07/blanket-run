@@ -98,6 +98,7 @@ export async function resolveStackConfig(stackName = process.env.STACK_NAME || '
     sheltersTable: get('SheltersTableName'),
     claimsTable: get('ClaimsTableName'),
     expireFunctionName: get('ExpireClaimsFunctionName'),
+    proofsBucketName: get('ProofsBucketName'),
     apiUrl: get('ApiBaseUrl')
   };
 }

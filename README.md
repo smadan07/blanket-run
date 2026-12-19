@@ -19,7 +19,8 @@ Volunteer groups collecting winter coats and blankets often coordinate over mess
 5. **Track the delivery lifecycle & 2-hour hold timer:**
    - Every `CLAIMED` pickup displays the live time left (`~2h left to collect`).
    - `CLAIMED` → `COLLECTED` (`POST /claims/{id}/collect`, requires private claim code, blocked if expired)
-   - `COLLECTED` → `DELIVERED` (`POST /claims/{id}/deliver`, requires private claim code and updates shelter delivery totals)
+   - `COLLECTED` → `DELIVERED` (`POST /claims/{id}/deliver`, requires private claim code and updates shelter delivery totals; optionally verifies a delivery photo proof via S3 `HeadObject` without ever blocking delivery)
+   - **Optional Delivery Photo Proof:** After marking a pickup `COLLECTED`, volunteers can optionally capture/select a photo (**Add delivery photo**), resized client-side to JPEG under 1.5 MB and uploaded directly to a private Amazon S3 bucket via a 5-minute presigned `POST` (`POST /claims/{id}/photo-upload`). `GET /board` only exposes a boolean `hasProof` (`Photo proof added` badge); short-lived presigned `GET` URLs are restricted to `GET /claims/{id}/photo` with `x-organiser-code`, and objects auto-expire after 7 days.
    - `CLAIMED` → `CANCELLED` (`POST /claims/{id}/cancel`, allowed **only** while `CLAIMED`, requires private claim code, and atomically restores both collection point stock and shelter need)
    - **Auto-expiry:** Every 5 minutes, an Amazon EventBridge schedule invokes a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
 6. **Organiser Tools (Protected):** Organisers can open **+ Organiser Tools** to add new collection point stock (`POST /points`) or shelter requests (`POST /shelters`) using a server-verified organiser passkey (`x-organiser-code`) and strict server validation.
@@ -37,15 +38,17 @@ React + Vite (AWS Amplify Hosting)
 Amazon API Gateway (HTTP API)
         │
         ▼
-AWS Lambda (Node.js 24 — board, claim, collect, deliver, cancel, create-point, create-shelter)
-        │                                       ▲
-        │ TransactWriteItems &                  │ Amazon EventBridge
-        │ ConditionExpression                   │ (rate(5 minutes))
-        ▼                                       └── ExpireClaimsFunction (Node.js 24)
-Amazon DynamoDB (PAY_PER_REQUEST)
-  ├── PointsTable    (pointId, areaName, blanketsAvailable, jacketsAvailable)
-  ├── SheltersTable  (shelterId, areaName, urgency [High|Medium|Low], blanketsNeeded, jacketsNeeded, blanketsDelivered, jacketsDelivered)
-  └── ClaimsTable    (claimId, pointId, shelterId, areaName, status, claimCodeHash, expiresAt)
+AWS Lambda (Node.js 24 — board, claim, collect, deliver, cancel, photo-upload, claim-photo, create-point, create-shelter)
+        │                                       ▲                       │
+        │ TransactWriteItems &                  │ Amazon EventBridge    │ Presigned POST/GET
+        │ ConditionExpression                   │ (rate(5 minutes))     │ & HeadObject (proofs/)
+        ▼                                       └── ExpireClaimsFunction▼
+Amazon DynamoDB (PAY_PER_REQUEST)                               Amazon S3 (ProofsBucket)
+  ├── PointsTable    (pointId, areaName, blanketsAvailable,       ├── Private, AES-256 encrypted
+  │                   jacketsAvailable)                           ├── Strict Amplify + localhost POST CORS
+  ├── SheltersTable  (shelterId, areaName, urgency [High|Medium|Low], └── 7-day lifecycle auto-delete
+  │                   blanketsNeeded, jacketsNeeded, blanketsDelivered, jacketsDelivered)
+  └── ClaimsTable    (claimId, pointId, shelterId, areaName, status, hasProof, claimCodeHash, expiresAt)
 ```
 
 ### How Double-Claiming & Stale Holds Are Prevented
@@ -61,8 +64,9 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 ## Code Walkthrough (Easy to Explain)
 
 ### Backend (`backend/`)
-- `template.yaml` — AWS SAM / CloudFormation template (`nodejs24.x` runtime) defining HTTP API Gateway, 3 DynamoDB tables, 7 HTTP Lambda functions, the `OrganiserCode` (`NoEcho: true`) parameter, and the 5-minute EventBridge scheduled `ExpireClaimsFunction`.
-- `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient`, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, `toVolunteerInitials()` (Unicode-safe initials like `"M.R."`), and `toPublicClaim()` (strips `claimCodeHash` and full `volunteerName`, returning only `volunteerInitials`).
+- `template.yaml` — AWS SAM / CloudFormation template (`nodejs24.x` runtime) defining HTTP API Gateway (with route throttling), 3 DynamoDB tables, a private AES-256 encrypted `ProofsBucket` (7-day lifecycle, Amplify + localhost POST CORS), HTTP Lambda functions with least-privilege IAM, the `OrganiserCode` (`NoEcho: true`) parameter, and the 5-minute EventBridge scheduled `ExpireClaimsFunction`.
+- `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient`, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, `toVolunteerInitials()` (Unicode-safe initials like `"M.R."`), and `toPublicClaim()` (strips `claimCodeHash`, full `volunteerName`, and internal proof keys, exposing only `volunteerInitials` and boolean `hasProof`).
+- `src/lib/proofs.mjs` — Shared helpers for `proofs/<claimId>.jpg` keys, JPEG/1.5 MB `HeadObject` verification, and safe non-throwing `checkProofExists()`.
 - `src/lib/validation.mjs` — Server validation for claims, private claim codes, collection point stock, shelter requests (`High` / `Medium` / `Low` urgency, whole non-negative integers, not both zero), and `normalizeAreaName()` (trims, collapses spaces, reuses existing area casing, enforces 2–40 characters).
 - `src/lib/areas.mjs` — Scans existing `areaName` values across `PointsTable` and `SheltersTable` so `create-point` and `create-shelter` normalize new area names case-insensitively against live board areas.
 - `src/lib/scoring.mjs` — Simple, deterministic scoring (`matchedItems × urgencyWeight`, `High=3, Medium=2, Low=1`) returning `mostUrgentRun` for the board.
@@ -70,7 +74,9 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 - `src/handlers/board.mjs` — `GET /board` (optional `?area=`). Uses `toPublicClaim` so neither `claimCodeHash` nor full `volunteerName` ever leaves the server (only initials like `M.R.`), and attaches `mostUrgentRun`.
 - `src/handlers/claim.mjs` — `POST /claims`. Verifies same-area match on the server, runs the 3-table `TransactWriteCommand`, sets 2-hour `expiresAt`, and returns `{ claim, claimCode }` only to the creator.
 - `src/handlers/collect.mjs` — `POST /claims/{id}/collect`. Atomically transitions `CLAIMED -> COLLECTED` if `claimCodeHash` matches and `expiresAt` has not passed.
-- `src/handlers/deliver.mjs` — `POST /claims/{id}/deliver`. Runs a 2-table `TransactWriteCommand` (`COLLECTED -> DELIVERED` and increments shelter delivered counts).
+- `src/handlers/deliver.mjs` — `POST /claims/{id}/deliver`. Runs a 2-table `TransactWriteCommand` (`COLLECTED -> DELIVERED` and increments shelter delivered counts). When `photoUploaded: true`, checks S3 `HeadObject` before recording `hasProof: true`; missing/failed proofs still allow delivery with `hasProof: false`.
+- `src/handlers/photo-upload.mjs` — `POST /claims/{id}/photo-upload`. Verifies the claim code and `COLLECTED` status before signing a 5-minute JPEG-only presigned S3 `POST` (`1..1,500,000` bytes, `proofs/<claimId>.jpg`).
+- `src/handlers/claim-photo.mjs` — `GET /claims/{id}/photo`. Organiser-code-protected route returning a 2-minute presigned S3 `GET` URL (or `404 "Photo expired"` if the 7-day object has expired).
 - `src/handlers/cancel.mjs` — `POST /claims/{id}/cancel`. Runs a 3-table `TransactWriteCommand` (`CLAIMED -> CANCELLED` and restores point stock + shelter need). Enforces cancel-only-while-`CLAIMED`.
 - `src/handlers/create-point.mjs` & `src/handlers/create-shelter.mjs` — Organiser-code-protected `POST /points` and `POST /shelters` endpoints with server-side area normalization.
 - `src/handlers/expire-claims.mjs` — EventBridge-triggered Lambda running every 5 minutes to atomically expire uncollected `CLAIMED` runs older than 2 hours and restore stock + shelter need.
@@ -79,7 +85,8 @@ Amazon DynamoDB (PAY_PER_REQUEST)
 ### Frontend (`frontend/`)
 - `src/api.js` — Fetch wrapper for `GET /board`, `POST /claims`, transitions, and organiser creation routes.
 - `src/App.jsx` — Area filter pills, **Most Urgent Run** highlight card, Collection Points & Nearby Shelters cards (with urgency badges and fulfillment progress bars), area-matched Claim form with integer steppers, `My Pickups` / `All Runs` tabs, and quiet 30-second auto-refresh with `visibilitychange` pause/resume and stale-response protection.
-- `src/components/PickupCard.jsx` — Displays status badge, volunteer name (full locally-saved name on your own **My Pickups** cards, public initials on **All Runs**), live countdown timer while `CLAIMED`, 3-step journey tracker (`Claimed -> Collected -> Delivered`), private claim code copy button (or manual code input on another device), and valid action buttons per state.
+- `src/components/PickupCard.jsx` — Displays status badge, `"Photo proof added"` badge when proof exists, volunteer name (full locally-saved name on your own **My Pickups** cards, public initials on **All Runs**), live countdown timer while `CLAIMED`, 3-step journey tracker (`Claimed -> Collected -> Delivered`), optional non-blocking **Add delivery photo** picker once `COLLECTED`, private claim code copy button (or manual code input on another device), and valid action buttons per state.
+- `src/utils/image.js` — Client-side `<canvas>` resizing and JPEG compression keeping delivery photos under 1.5 MB.
 - `src/components/OrganiserPanel.jsx` — Collapsible organiser-code-protected forms to create collection point stock and shelter needs, with an existing-area dropdown plus `"Add new area..."` input and client-side area normalization.
 - `src/utils/area.js` — Area name normalization helper (`trim`, collapse repeated spaces, case-insensitive reuse of existing areas).
 - `src/utils/whatsapp.js` — Builds `https://wa.me/?text=...` share links for shelter requests and the user's own pickup cards (never exposing private claim codes).
@@ -105,8 +112,9 @@ cd backend
 npm run seed
 npm run test:live
 npm run test:expiry
+npm run test:photo
 ```
-*(Pass `ORGANISER_CODE=<your-organiser-code>` in your shell environment to also run the authenticated `POST /points` and `POST /shelters` assertions in `test:live`.)*
+*(Pass `$env:ORGANISER_CODE="<your-organiser-code>"` in your shell environment to also run the authenticated `POST /points`, `POST /shelters`, and `GET /claims/{id}/photo` assertions.)*
 
 ### 3. Deploy Backend (AWS CLI)
 ```powershell

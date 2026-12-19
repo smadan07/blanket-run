@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { requestPhotoUpload, uploadProofToS3 } from '../api.js';
+import { compressImageToJpeg } from '../utils/image.js';
 import { buildPickupShareUrl } from '../utils/whatsapp.js';
 
 const STEPS = ['CLAIMED', 'COLLECTED', 'DELIVERED'];
@@ -29,6 +31,10 @@ export function PickupCard({
   const [manualCode, setManualCode] = useState('');
   const [copied, setCopied] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [photoStatus, setPhotoStatus] = useState('idle'); // 'idle' | 'uploading' | 'uploaded' | 'error'
+  const [photoError, setPhotoError] = useState('');
+  const fileInputRef = useRef(null);
+
   const activeCode = savedCode || manualCode.trim().toUpperCase();
   const isBusy = busyId === claim.claimId;
   const canAct = claim.status === 'CLAIMED' || claim.status === 'COLLECTED';
@@ -36,12 +42,20 @@ export function PickupCard({
   const stepIndex = STEPS.indexOf(claim.status);
   const timeLeft = claim.status === 'CLAIMED' ? formatTimeLeft(claim.expiresAt, nowMs) : '';
   const shareUrl = isMyPickup ? buildPickupShareUrl(claim, timeLeft) : '';
+  const showProofBadge = Boolean(claim.hasProof) || (claim.status === 'COLLECTED' && photoStatus === 'uploaded');
 
   useEffect(() => {
     if (claim.status !== 'CLAIMED' || !claim.expiresAt) return undefined;
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(timer);
   }, [claim.status, claim.expiresAt]);
+
+  useEffect(() => {
+    if (claim.status !== 'COLLECTED') {
+      setPhotoStatus('idle');
+      setPhotoError('');
+    }
+  }, [claim.status]);
 
   function handleCopy() {
     if (!savedCode || !navigator.clipboard) return;
@@ -51,10 +65,31 @@ export function PickupCard({
     });
   }
 
+  async function handlePhotoSelected(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeCode) return;
+
+    setPhotoStatus('uploading');
+    setPhotoError('');
+    try {
+      const jpegBlob = await compressImageToJpeg(file);
+      const presign = await requestPhotoUpload(claim.claimId, activeCode);
+      await uploadProofToS3(presign, jpegBlob);
+      setPhotoStatus('uploaded');
+    } catch (err) {
+      setPhotoStatus('error');
+      setPhotoError(err?.message || 'Could not upload photo.');
+    }
+  }
+
   return (
     <div className="pickup-card">
       <div className="pickup-header">
-        <span className={`status-pill status-${claim.status}`}>{claim.status}</span>
+        <div className="pickup-badges">
+          <span className={`status-pill status-${claim.status}`}>{claim.status}</span>
+          {showProofBadge && <span className="proof-badge">✓ Photo proof added</span>}
+        </div>
         <span className="area-tag">{claim.areaName}</span>
       </div>
 
@@ -97,6 +132,44 @@ export function PickupCard({
         </div>
       )}
 
+      {claim.status === 'COLLECTED' && (
+        <div className="proof-upload-box">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only-input"
+            aria-label="Add delivery photo"
+            disabled={isBusy || photoStatus === 'uploading' || !activeCode}
+            onChange={handlePhotoSelected}
+          />
+          <div className="proof-upload-row">
+            <button
+              type="button"
+              className="btn-small"
+              disabled={isBusy || photoStatus === 'uploading' || !activeCode}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {photoStatus === 'uploading'
+                ? 'Uploading photo...'
+                : photoStatus === 'uploaded'
+                  ? 'Replace delivery photo'
+                  : 'Add delivery photo'}
+            </button>
+            <span className="proof-optional-tag">Optional</span>
+          </div>
+          <div className="field-hint">
+            Photograph the blankets only, no faces or personal info.
+          </div>
+          {photoStatus === 'error' && (
+            <div className="proof-warning" role="status">
+              {photoError} You can still mark delivered without a photo.
+            </div>
+          )}
+        </div>
+      )}
+
       {(canAct || isMyPickup) && (
         <div className="pickup-actions">
           {canAct && !savedCode && (
@@ -136,7 +209,7 @@ export function PickupCard({
               type="button"
               className="btn-action btn-deliver"
               disabled={isBusy || !activeCode}
-              onClick={() => onDeliver(claim.claimId, activeCode)}
+              onClick={() => onDeliver(claim.claimId, activeCode, photoStatus === 'uploaded')}
             >
               {isBusy ? 'Updating...' : 'Mark Delivered'}
             </button>

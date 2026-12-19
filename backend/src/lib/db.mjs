@@ -44,16 +44,17 @@ export function toVolunteerInitials(name) {
     .join('');
 }
 
-// Strip claimCodeHash and full volunteerName so public responses expose only initials.
+// Strip claimCodeHash, full volunteerName, and any internal proof metadata; expose only boolean hasProof.
 export function toPublicClaim(item) {
   if (!item) return null;
-  const { claimCodeHash, volunteerName, ...publicFields } = item;
+  const { claimCodeHash, volunteerName, proofKey, ...publicFields } = item;
   const volunteerInitials =
     volunteerName !== undefined
       ? toVolunteerInitials(volunteerName)
       : publicFields.volunteerInitials || '';
   return {
     ...publicFields,
+    hasProof: Boolean(item.hasProof),
     volunteerInitials
   };
 }

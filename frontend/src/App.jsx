@@ -817,11 +817,11 @@ export default function App() {
                         'Items marked as collected from the depot!'
                       )
                     }
-                    onDeliver={(id, code) =>
+                    onDeliver={(id, code, photoUploaded) =>
                       runTransition(
                         id,
                         code,
-                        deliverClaim,
+                        (cid, ccode) => deliverClaim(cid, ccode, photoUploaded),
                         'Delivery confirmed — warmth totals updated!'
                       )
                     }

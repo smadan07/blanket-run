@@ -1,63 +1,99 @@
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, hashClaimCode, TABLES, toPublicClaim } from '../lib/db.mjs';
 import { json, parseBody } from '../lib/http.mjs';
+import { checkProofExists, getProofKey, isValidClaimId } from '../lib/proofs.mjs';
 import { validateClaimCode } from '../lib/validation.mjs';
 
-export async function handler(event) {
-  const claimId = event?.pathParameters?.id?.trim();
-  if (!claimId) {
-    return json(400, { message: 'Claim ID is required.' });
+let defaultS3;
+function getDefaultS3() {
+  if (!defaultS3) {
+    defaultS3 = new S3Client({});
   }
+  return defaultS3;
+}
 
-  const body = parseBody(event);
-  if (body === null) {
-    return json(400, { message: 'Invalid JSON request body.' });
-  }
+export function createDeliverHandler({
+  getClaim,
+  headObject,
+  transactWrite,
+  log = console.log
+} = {}) {
+  const fetchClaim =
+    getClaim ||
+    ((claimId) => ddb.send(new GetCommand({ TableName: TABLES.CLAIMS, Key: { claimId } })));
+  const checkHead =
+    headObject ||
+    ((input) => getDefaultS3().send(new HeadObjectCommand(input)));
+  const runTransact =
+    transactWrite ||
+    ((input) => ddb.send(new TransactWriteCommand(input)));
 
-  const parsedCode = validateClaimCode(body);
-  if (!parsedCode.ok) {
-    return json(400, { message: parsedCode.message });
-  }
-
-  const codeHash = hashClaimCode(parsedCode.claimCode);
-
-  try {
-    const existingRes = await ddb.send(
-      new GetCommand({ TableName: TABLES.CLAIMS, Key: { claimId } })
-    );
-    const claim = existingRes.Item;
-
-    if (!claim) {
-      return json(404, { message: 'Pickup claim not found.' });
-    }
-    if (claim.claimCodeHash !== codeHash) {
-      return json(403, { message: 'Incorrect private claim code.' });
-    }
-    if (claim.status !== 'COLLECTED') {
-      return json(409, {
-        message:
-          claim.status === 'CLAIMED'
-            ? 'Mark items as collected before marking them delivered.'
-            : `Cannot mark delivered because pickup status is ${claim.status}.`
-      });
+  return async function deliverHandler(event) {
+    const claimId = event?.pathParameters?.id?.trim();
+    if (!isValidClaimId(claimId)) {
+      return json(400, { message: 'Claim ID is required.' });
     }
 
-    const now = new Date().toISOString();
+    const body = parseBody(event);
+    if (body === null) {
+      return json(400, { message: 'Invalid JSON request body.' });
+    }
 
-    await ddb.send(
-      new TransactWriteCommand({
+    const parsedCode = validateClaimCode(body);
+    if (!parsedCode.ok) {
+      return json(400, { message: parsedCode.message });
+    }
+
+    const codeHash = hashClaimCode(parsedCode.claimCode);
+
+    try {
+      const existingRes = await fetchClaim(claimId);
+      const claim = existingRes?.Item;
+
+      if (!claim) {
+        return json(404, { message: 'Pickup claim not found.' });
+      }
+      if (claim.claimCodeHash !== codeHash) {
+        return json(403, { message: 'Incorrect private claim code.' });
+      }
+      if (claim.status !== 'COLLECTED') {
+        return json(409, {
+          message:
+            claim.status === 'CLAIMED'
+              ? 'Mark items as collected before marking them delivered.'
+              : `Cannot mark delivered because pickup status is ${claim.status}.`
+        });
+      }
+
+      const bucket = (process.env.PROOFS_BUCKET || '').trim();
+      const wantsProof = body.photoUploaded === true;
+      const hasProof =
+        wantsProof && bucket
+          ? await checkProofExists({
+              headObject: checkHead,
+              bucket,
+              key: getProofKey(claimId)
+            })
+          : false;
+
+      const now = new Date().toISOString();
+
+      await runTransact({
         TransactItems: [
           {
             Update: {
               TableName: TABLES.CLAIMS,
               Key: { claimId },
-              UpdateExpression: 'SET #status = :delivered, updatedAt = :now',
+              UpdateExpression:
+                'SET #status = :delivered, hasProof = :hasProof, updatedAt = :now',
               ConditionExpression:
                 'attribute_exists(claimId) AND #status = :collected AND claimCodeHash = :codeHash',
               ExpressionAttributeNames: { '#status': 'status' },
               ExpressionAttributeValues: {
                 ':collected': 'COLLECTED',
                 ':delivered': 'DELIVERED',
+                ':hasProof': hasProof,
                 ':codeHash': codeHash,
                 ':now': now
               }
@@ -79,19 +115,33 @@ export async function handler(event) {
             }
           }
         ]
-      })
-    );
-
-    return json(200, {
-      claim: toPublicClaim({ ...claim, status: 'DELIVERED', updatedAt: now })
-    });
-  } catch (err) {
-    if (err?.name === 'TransactionCanceledException') {
-      return json(409, {
-        message: 'Pickup status changed while updating. Please refresh the board.'
       });
+
+      return json(200, {
+        claim: toPublicClaim({
+          ...claim,
+          status: 'DELIVERED',
+          hasProof,
+          updatedAt: now
+        })
+      });
+    } catch (err) {
+      if (err?.name === 'TransactionCanceledException') {
+        return json(409, {
+          message: 'Pickup status changed while updating. Please refresh the board.'
+        });
+      }
+      log(
+        JSON.stringify({
+          route: 'deliver',
+          status: 500,
+          claimId,
+          errorName: err?.name || 'Error'
+        })
+      );
+      return json(500, { message: 'Could not mark pickup as delivered.' });
     }
-    console.error('Deliver error:', err);
-    return json(500, { message: 'Could not mark pickup as delivered.' });
-  }
+  };
 }
+
+export const handler = createDeliverHandler();

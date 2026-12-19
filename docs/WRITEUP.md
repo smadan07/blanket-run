@@ -15,7 +15,7 @@ During winter cold snaps and the festive season, local volunteer groups receive 
 - **Full Pickup Lifecycle & 2-Hour Hold Expiry:**
   - `CLAIMED` cards show the live time left (`~2h left to collect`).
   - **Collected (`POST /claims/{id}/collect`):** Moves `CLAIMED → COLLECTED` (requires claim code; blocked if the 2-hour hold has expired).
-  - **Delivered (`POST /claims/{id}/deliver`):** Moves `COLLECTED → DELIVERED` and increments shelter and city-wide delivered totals.
+  - **Delivered (`POST /claims/{id}/deliver`):** Moves `COLLECTED → DELIVERED` and increments shelter and city-wide delivered totals. After **Mark Collected**, volunteers can optionally attach a delivery photo (**Add delivery photo**, resized client-side to JPEG under 1.5 MB and uploaded via presigned S3 `POST`), verified server-side with `HeadObject` before saving `hasProof: true`; delivery always succeeds without blocking if a photo is skipped or upload fails.
   - **Cancel (`POST /claims/{id}/cancel`):** Allowed **only** while `CLAIMED` (requires claim code); atomically returns blankets and jackets to the collection point and shelter.
   - **Automatic Expiry:** Every 5 minutes, EventBridge triggers a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
 - **Organiser-Protected Creation Forms (`POST /points`, `POST /shelters`):** Organisers unlock **+ Organiser Tools** with a server-checked passkey (`x-organiser-code`) to add new collection point stock or shelter requests; demo seeding is restricted to a local AWS CLI script (`backend/scripts/seed.mjs`) with no public reset endpoint.
@@ -27,8 +27,9 @@ During winter cold snaps and the festive season, local volunteer groups receive 
 ## 3. Where AWS Fits
 Every component runs on serverless, pay-per-request AWS services (`nodejs24.x` Lambda runtime):
 - **AWS Amplify Hosting:** Hosts the mobile-first React + Vite single-page app (`https://prod.d2onp7pksnac5f.amplifyapp.com`).
-- **Amazon API Gateway (HTTP API):** Routes `GET /board`, `POST /claims`, `POST /claims/{id}/collect`, `POST /claims/{id}/deliver`, `POST /claims/{id}/cancel`, `POST /points`, and `POST /shelters`.
-- **AWS Lambda (`nodejs24.x`):** Runs focused, stateless handlers for validation, area matching, scoring, organiser passkey verification (`timingSafeEqual`), code hashing, and scheduled expiry.
+- **Amazon API Gateway (HTTP API):** Routes `GET /board`, `POST /claims`, `POST /claims/{id}/collect`, `POST /claims/{id}/deliver`, `POST /claims/{id}/cancel`, `POST /claims/{id}/photo-upload`, `GET /claims/{id}/photo`, `POST /points`, and `POST /shelters` (with per-route throttling on protected routes).
+- **AWS Lambda (`nodejs24.x`):** Runs focused, stateless handlers for validation, area matching, scoring, organiser passkey verification (`timingSafeEqual`), code hashing, presigned S3 upload/view URLs, `HeadObject` proof verification, and scheduled expiry.
+- **Amazon S3 (`ProofsBucket`):** Stores optional delivery proof photos (`proofs/<claimId>.jpg`) in a private, AES-256 encrypted bucket with all public access blocked, strict `AmplifyAppUrl` + `localhost:5173` `POST`-only CORS, and a 7-day lifecycle rule that deletes photos automatically. Volunteers upload directly using a 5-minute presigned `POST` (`image/jpeg`, `1..1,500,000` bytes) after claim-code and `COLLECTED` verification; `GET /board` returns only `hasProof` (`true`/`false`), while organisers can fetch a 2-minute presigned `GET` URL via `GET /claims/{id}/photo`. Each Lambda has only the minimum S3 action (`s3:PutObject` or `s3:GetObject`) on `proofs/*`.
 - **Amazon EventBridge:** Runs `ExpireClaimsFunction` on a `rate(5 minutes)` schedule to release stale `CLAIMED` holds older than 2 hours.
 - **Amazon DynamoDB (`PAY_PER_REQUEST`):** Stores `PointsTable`, `SheltersTable`, and `ClaimsTable`.
   - **`TransactWriteCommand`** guarantees claiming, cancelling, delivering, and expiring each update all affected tables atomically.
@@ -37,8 +38,9 @@ Every component runs on serverless, pay-per-request AWS services (`nodejs24.x` L
 ---
 
 ## 4. Verification & Testing
-- **Unit tests (`backend/tests/validation.test.mjs`, 6/6 passing):** Verified input validation for claims/points/shelters, case-insensitive claim code hashing, stripping of `claimCodeHash`, organiser code enforcement, and `pickMostUrgentRun` scoring.
+- **Unit tests (`backend/tests/validation.test.mjs` & `backend/tests/photo-proof.test.mjs`, 20/20 passing across `backend/tests/`):** Verified input validation for claims/points/shelters, case-insensitive claim code hashing, stripping of `claimCodeHash` and internal keys, organiser code enforcement, `pickMostUrgentRun` scoring, `COLLECTED`-only presigned `POST` enforcement, `HeadObject` fallback (`403`/`404` -> `hasProof: false`), `404 "Photo expired"` handling, and least-privilege `template.yaml` S3 settings.
 - **Live concurrency & privacy test (`backend/scripts/test-concurrency.mjs`):** Confirmed `POST /seed` returns `404`, area mismatches return `400`, two simultaneous `POST /claims` requests return one `201 Created` and one `409 Conflict` with `0` stock left, `GET /board` includes `mostUrgentRun` and zero claim codes, `collect`/`deliver`/`cancel` enforce the claim code and status rules, and `POST /points` / `POST /shelters` enforce the organiser code (`403` vs `201`).
+- **Live S3 photo proof test (`backend/scripts/test-photo-proof.mjs`):** Verified `409` before `COLLECTED`, `403` on wrong claim code, `400` on `image/png`, direct browser-style `FormData` presigned `POST` to S3 with a fictional JPEG, `deliver` setting `hasProof: true`, `GET /board` exposing `hasProof: true` with no URLs/keys, `GET /claims/{id}/photo` enforcing `x-organiser-code` (`403` vs `200` presigned JPEG download), and non-blocking `deliver` fallback (`hasProof: false`) when an S3 object is missing.
 - **Live EventBridge expiry test (`backend/scripts/test-expiry.mjs`):** Backdated a real claim past 2 hours, verified `collect` returned `409`, invoked the live `ExpireClaimsFunction` Lambda twice, and confirmed `CLAIMED → EXPIRED` restored stock and shelter need exactly once (idempotent on the second run).
 
 ---

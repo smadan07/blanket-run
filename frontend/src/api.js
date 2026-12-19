@@ -41,10 +41,40 @@ export function collectClaim(claimId, claimCode) {
   });
 }
 
-export function deliverClaim(claimId, claimCode) {
+export function deliverClaim(claimId, claimCode, photoUploaded = false) {
   return request(`/claims/${encodeURIComponent(claimId)}/deliver`, {
     method: 'POST',
-    body: JSON.stringify({ claimCode })
+    body: JSON.stringify(photoUploaded ? { claimCode, photoUploaded: true } : { claimCode })
+  });
+}
+
+export function requestPhotoUpload(claimId, claimCode) {
+  return request(`/claims/${encodeURIComponent(claimId)}/photo-upload`, {
+    method: 'POST',
+    body: JSON.stringify({ claimCode, contentType: 'image/jpeg' })
+  });
+}
+
+export async function uploadProofToS3(presignData, jpegBlob) {
+  const formData = new FormData();
+  for (const [key, value] of Object.entries(presignData.fields || {})) {
+    formData.append(key, value);
+  }
+  formData.append('file', jpegBlob, 'proof.jpg');
+
+  const res = await fetch(presignData.url, {
+    method: 'POST',
+    body: formData
+  });
+  if (!res.ok) {
+    throw new Error(`Upload failed (${res.status}).`);
+  }
+}
+
+export function getClaimPhotoUrl(claimId, organiserCode) {
+  return request(`/claims/${encodeURIComponent(claimId)}/photo`, {
+    method: 'GET',
+    headers: { 'x-organiser-code': organiserCode }
   });
 }
 

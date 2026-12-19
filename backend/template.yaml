@@ -8,6 +8,14 @@ Parameters:
     NoEcho: true
     Default: ""
     Description: Shared organiser passkey required for creating collection points and shelter requests
+  AmplifyAppUrl:
+    Type: String
+    Default: "https://prod.d2onp7pksnac5f.amplifyapp.com"
+    Description: Allowed Amplify web app origin for S3 delivery photo POST uploads
+  LocalDevOrigin:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: Allowed local Vite dev origin for S3 delivery photo POST uploads
 
 Globals:
   Function:
@@ -26,6 +34,13 @@ Resources:
   BlanketRunApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      RouteSettings:
+        "POST /claims/{id}/photo-upload":
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2.0
+        "GET /claims/{id}/photo":
+          ThrottlingBurstLimit: 5
+          ThrottlingRateLimit: 2.0
       CorsConfiguration:
         AllowOrigins:
           - "*"
@@ -69,6 +84,35 @@ Resources:
       KeySchema:
         - AttributeName: claimId
           KeyType: HASH
+
+  ProofsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteProofsAfter7Days
+            Status: Enabled
+            Prefix: proofs/
+            ExpirationInDays: 7
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Ref AmplifyAppUrl
+              - !Ref LocalDevOrigin
+            AllowedMethods:
+              - POST
+            AllowedHeaders:
+              - Content-Type
+            MaxAge: 300
 
   BoardFunction:
     Type: AWS::Serverless::Function
@@ -133,11 +177,20 @@ Resources:
     Properties:
       CodeUri: .
       Handler: src/handlers/deliver.handler
+      Environment:
+        Variables:
+          PROOFS_BUCKET: !Ref ProofsBucket
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ClaimsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref SheltersTable
+        - Statement:
+            - Sid: AllowHeadProofObject
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "${ProofsBucket.Arn}/proofs/*"
       Events:
         DeliverClaim:
           Type: HttpApi
@@ -145,6 +198,57 @@ Resources:
             ApiId: !Ref BlanketRunApi
             Path: /claims/{id}/deliver
             Method: POST
+
+  PhotoUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/photo-upload.handler
+      Environment:
+        Variables:
+          PROOFS_BUCKET: !Ref ProofsBucket
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClaimsTable
+        - Statement:
+            - Sid: AllowUploadProofObject
+              Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "${ProofsBucket.Arn}/proofs/*"
+      Events:
+        PhotoUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /claims/{id}/photo-upload
+            Method: POST
+
+  ClaimPhotoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/claim-photo.handler
+      Environment:
+        Variables:
+          ORGANISER_CODE: !Ref OrganiserCode
+          PROOFS_BUCKET: !Ref ProofsBucket
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClaimsTable
+        - Statement:
+            - Sid: AllowGetProofObject
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "${ProofsBucket.Arn}/proofs/*"
+      Events:
+        GetClaimPhoto:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /claims/{id}/photo
+            Method: GET
 
   CancelFunction:
     Type: AWS::Serverless::Function
@@ -243,3 +347,5 @@ Outputs:
     Value: !Ref ClaimsTable
   ExpireClaimsFunctionName:
     Value: !Ref ExpireClaimsFunction
+  ProofsBucketName:
+    Value: !Ref ProofsBucket
