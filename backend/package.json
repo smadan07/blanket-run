@@ -9,7 +9,8 @@
     "seed": "node scripts/seed.mjs",
     "test:live": "node scripts/test-concurrency.mjs",
     "test:expiry": "node scripts/test-expiry.mjs",
-    "test:photo": "node scripts/test-photo-proof.mjs"
+    "test:photo": "node scripts/test-photo-proof.mjs",
+    "demo:race": "node scripts/demo-naive-vs-atomic.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-cloudformation": "^3.700.0",

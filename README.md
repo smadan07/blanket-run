@@ -113,6 +113,7 @@ npm run seed
 npm run test:live
 npm run test:expiry
 npm run test:photo
+npm run demo:race
 ```
 *(Pass `$env:ORGANISER_CODE="<your-organiser-code>"` in your shell environment to also run the authenticated `POST /points`, `POST /shelters`, and `GET /claims/{id}/photo` assertions.)*
 
