@@ -103,7 +103,7 @@ npm install
 npm test
 
 cd ..\frontend
-node --test tests/*.test.mjs
+npm test
 ```
 
 ### 2. Local Seed Script, Concurrency Test & Expiry Test
