@@ -144,7 +144,10 @@ export async function seedDatabase(config) {
     ),
     ...SAMPLE_SHELTERS.map((shelter) =>
       ddb.send(
-        new PutCommand({ TableName: sheltersTable, Item: { ...shelter, updatedAt: now } })
+        new PutCommand({
+          TableName: sheltersTable,
+          Item: { ...shelter, lastConfirmedAt: now, unverified: false, updatedAt: now }
+        })
       )
     )
   ]);

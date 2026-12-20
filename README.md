@@ -22,7 +22,8 @@ Volunteer groups collecting winter coats and blankets often coordinate over mess
    - `COLLECTED` → `DELIVERED` (`POST /claims/{id}/deliver`, requires private claim code and updates shelter delivery totals; optionally verifies a delivery photo proof via S3 `HeadObject` without ever blocking delivery)
    - **Optional Delivery Photo Proof:** After marking a pickup `COLLECTED`, volunteers can optionally capture/select a photo (**Add delivery photo**), resized client-side to JPEG under 1.5 MB and uploaded directly to a private Amazon S3 bucket via a 5-minute presigned `POST` (`POST /claims/{id}/photo-upload`). `GET /board` only exposes a boolean `hasProof` (`Photo proof added` badge); short-lived presigned `GET` URLs are restricted to `GET /claims/{id}/photo` with `x-organiser-code`, and objects auto-expire after 7 days.
    - `CLAIMED` → `CANCELLED` (`POST /claims/{id}/cancel`, allowed **only** while `CLAIMED`, requires private claim code, and atomically restores both collection point stock and shelter need)
-   - **Auto-expiry:** Every 5 minutes, an Amazon EventBridge schedule invokes a Lambda that expires `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restores stock + shelter need in one conditional DynamoDB transaction.
+   - **Auto-expiry:** Every 5 minutes, an Amazon EventBridge schedule invokes `ExpireClaimsFunction` to expire `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restore stock + shelter need in one conditional DynamoDB transaction.
+   - **Stale-Need Verification:** Shelters track `lastConfirmedAt`. Every 5 minutes, `ExpireClaimsFunction` also backfills any legacy rows missing `lastConfirmedAt` and marks shelters unconfirmed for over 24 hours as `unverified: true` via a conditional DynamoDB update. Unverified shelters display `"Unverified, last confirmed X hours ago"` and are excluded from **Most Urgent Run** and new claims until an organiser runs **Reconfirm need** (`POST /shelters/{id}/reconfirm` with `x-organiser-code`); pickups already in progress remain unaffected.
 6. **Organiser Tools (Protected):** Organisers can open **+ Organiser Tools** to add new collection point stock (`POST /points`) or shelter requests (`POST /shelters`) using a server-verified organiser passkey (`x-organiser-code`) and strict server validation.
 7. **Share on WhatsApp:** Shelter request cards and your own pickup cards include a mobile-friendly **Share on WhatsApp** link (`https://wa.me/?text=...`) to rally nearby volunteers—without ever including your private claim code.
 8. **Quiet 30-Second Auto-Refresh:** The board refreshes silently every 30 seconds (pausing when the tab is hidden or while a claim/status update is running, and refreshing right away when you return to the tab) without resetting your form or scroll position, displaying `Updated X seconds ago` (or `Couldn't refresh, retrying` on failure).
@@ -82,8 +83,8 @@ Amazon DynamoDB (PAY_PER_REQUEST)                               Amazon S3 (Proof
 - `src/handlers/photo-upload.mjs` — `POST /claims/{id}/photo-upload`. Verifies the claim code and `COLLECTED` status before signing a 5-minute JPEG-only presigned S3 `POST` (`1..1,500,000` bytes, `proofs/<claimId>.jpg`).
 - `src/handlers/claim-photo.mjs` — `GET /claims/{id}/photo`. Organiser-code-protected route returning a 2-minute presigned S3 `GET` URL (or `404 "Photo expired"` if the 7-day object has expired).
 - `src/handlers/cancel.mjs` — `POST /claims/{id}/cancel`. Runs a 3-table `TransactWriteCommand` (`CLAIMED -> CANCELLED` and restores point stock + shelter need). Enforces cancel-only-while-`CLAIMED`.
-- `src/handlers/create-point.mjs` & `src/handlers/create-shelter.mjs` — Organiser-code-protected `POST /points` and `POST /shelters` endpoints with server-side area normalization.
-- `src/handlers/expire-claims.mjs` — EventBridge-triggered Lambda running every 5 minutes to atomically expire uncollected `CLAIMED` runs older than 2 hours and restore stock + shelter need.
+- `src/handlers/create-point.mjs`, `src/handlers/create-shelter.mjs`, & `src/handlers/reconfirm-shelter.mjs` — Organiser-code-protected `POST /points`, `POST /shelters`, and `POST /shelters/{id}/reconfirm` endpoints (with server-side area normalization and `lastConfirmedAt` updates).
+- `src/handlers/expire-claims.mjs` — EventBridge-triggered Lambda running every 5 minutes to atomically expire uncollected `CLAIMED` runs older than 2 hours and mark shelter needs unconfirmed for >24 hours as `unverified` (backfilling missing `lastConfirmedAt` safely).
 - `scripts/seed.mjs` — Local-only AWS CLI seed script (no public `/seed` route exists).
 
 ### Frontend (`frontend/`)
@@ -117,7 +118,9 @@ npm run seed
 npm run test:live
 npm run test:expiry
 npm run test:photo
+npm run test:stale
 npm run demo:race
+npm run demo:cold
 ```
 *(Pass `$env:ORGANISER_CODE="<your-organiser-code>"` in your shell environment to also run the authenticated `POST /points`, `POST /shelters`, and `GET /claims/{id}/photo` assertions.)*
 

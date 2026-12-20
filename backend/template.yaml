@@ -332,6 +332,25 @@ Resources:
             Path: /shelters
             Method: POST
 
+  ReconfirmShelterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/handlers/reconfirm-shelter.handler
+      Environment:
+        Variables:
+          ORGANISER_CODE: !Ref OrganiserCode
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SheltersTable
+      Events:
+        ReconfirmShelter:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BlanketRunApi
+            Path: /shelters/{id}/reconfirm
+            Method: POST
+
   ExpireClaimsFunction:
     Type: AWS::Serverless::Function
     Properties:

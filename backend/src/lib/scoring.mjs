@@ -18,6 +18,7 @@ export function pickMostUrgentRun(points, shelters, areaWeatherMap = {}) {
   let best = null;
 
   for (const shelter of shelters) {
+    if (shelter.unverified) continue;
     const urgency = normalizeUrgency(shelter.urgency);
     const weight = URGENCY_WEIGHTS[urgency];
 

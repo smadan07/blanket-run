@@ -20,6 +20,13 @@ function formatSecondsAgo(lastUpdatedAt, nowMs) {
   return `Updated ${seconds} ${seconds === 1 ? 'second' : 'seconds'} ago`;
 }
 
+function formatHoursAgo(isoTime, nowMs) {
+  if (!isoTime) return 24;
+  const parsed = Date.parse(isoTime);
+  if (Number.isNaN(parsed)) return 24;
+  return Math.max(1, Math.floor((nowMs - parsed) / 3600000));
+}
+
 function loadSavedCodes() {
   try {
     const raw = JSON.parse(localStorage.getItem(CODES_STORAGE_KEY) || '{}');
@@ -171,12 +178,13 @@ export default function App() {
     [board.points, selectedPointId]
   );
 
-  // Only show shelters in the SAME area as the selected collection point.
+  // Only show verified shelters in the SAME area as the selected collection point.
   const matchingShelters = useMemo(() => {
     if (!selectedPoint) return [];
     return board.shelters.filter(
       (s) =>
         s.areaName === selectedPoint.areaName &&
+        !s.unverified &&
         (s.blanketsNeeded > 0 || s.jacketsNeeded > 0)
     );
   }, [board.shelters, selectedPoint]);
@@ -232,7 +240,9 @@ export default function App() {
     setSelectedPointId(point.pointId);
     const firstMatch = board.shelters.find(
       (s) =>
-        s.areaName === point.areaName && (s.blanketsNeeded > 0 || s.jacketsNeeded > 0)
+        s.areaName === point.areaName &&
+        !s.unverified &&
+        (s.blanketsNeeded > 0 || s.jacketsNeeded > 0)
     );
     if (firstMatch) {
       setSelectedShelterId(firstMatch.shelterId);
@@ -421,6 +431,7 @@ export default function App() {
       {showOrganiser && (
         <OrganiserPanel
           areas={board.areas}
+          shelters={board.shelters}
           onClose={() => setShowOrganiser(false)}
           onCreated={async (message) => {
             setBanner({ type: 'success', text: message });
@@ -583,10 +594,25 @@ export default function App() {
                         <div className="entity-name">{shelter.name}</div>
                         <span className="area-tag">{shelter.areaName}</span>
                       </div>
-                      {shelter.urgency && (
-                        <span className={`urgency-tag urgency-${shelter.urgency}`}>
-                          {shelter.urgency} Urgency
-                        </span>
+                      <div className="shelter-badges">
+                        {shelter.urgency && (
+                          <span className={`urgency-tag urgency-${shelter.urgency}`}>
+                            {shelter.urgency} Urgency
+                          </span>
+                        )}
+                        {shelter.unverified && (
+                          <span className="unverified-pill">
+                            ⚠ Unverified, last confirmed{' '}
+                            {formatHoursAgo(shelter.lastConfirmedAt || shelter.updatedAt, nowMs)}{' '}
+                            hours ago
+                          </span>
+                        )}
+                      </div>
+                      {shelter.unverified && (
+                        <div className="hint-text unverified-note">
+                          Paused for Most Urgent Run and new claims until an organiser reconfirms
+                          this need. Pickups already in progress are unaffected.
+                        </div>
                       )}
                       <div className="hint-text">{shelter.notes}</div>
                       <div className="progress-wrap" title={`${pct}% fulfilled`}>
@@ -621,14 +647,16 @@ export default function App() {
                           <button
                             type="button"
                             className="btn-small"
-                            disabled={!stillNeeds || !canMatch}
+                            disabled={shelter.unverified || !stillNeeds || !canMatch}
                             onClick={() => handleSelectShelter(shelter)}
                           >
-                            {!stillNeeds
-                              ? 'Fulfilled'
-                              : !canMatch
-                                ? 'No stock in area'
-                                : 'Deliver here'}
+                            {shelter.unverified
+                              ? 'Needs reconfirmation'
+                              : !stillNeeds
+                                ? 'Fulfilled'
+                                : !canMatch
+                                  ? 'No stock in area'
+                                  : 'Deliver here'}
                           </button>
                         </div>
                       </div>

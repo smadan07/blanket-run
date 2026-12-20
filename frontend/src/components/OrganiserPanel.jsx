@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createPoint, createShelter } from '../api.js';
+import { createPoint, createShelter, reconfirmShelter } from '../api.js';
 import { normalizeAreaName } from '../utils/area.js';
 
 const ORG_CODE_STORAGE_KEY = 'blanket_run_org_code_v1';
@@ -44,12 +44,13 @@ function AreaField({ id, areas, selectedArea, customArea, onSelectChange, onCust
   );
 }
 
-export function OrganiserPanel({ areas, onCreated, onClose }) {
+export function OrganiserPanel({ areas, shelters = [], onCreated, onClose }) {
   const [tab, setTab] = useState('point');
   const [organiserCode, setOrganiserCode] = useState(
     () => sessionStorage.getItem(ORG_CODE_STORAGE_KEY) || ''
   );
   const [saving, setSaving] = useState(false);
+  const [reconfirmingId, setReconfirmingId] = useState('');
   const [error, setError] = useState('');
 
   // Point fields
@@ -159,6 +160,26 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
     }
   }
 
+  async function handleReconfirm(shelter) {
+    setError('');
+    setReconfirmingId(shelter.shelterId);
+    try {
+      const res = await reconfirmShelter(shelter.shelterId, organiserCode);
+      await onCreated(
+        `Reconfirmed shelter need "${res.shelter.name}" (${res.shelter.areaName}).`
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setReconfirmingId('');
+    }
+  }
+
+  const unverifiedCount = shelters.filter((s) => s.unverified).length;
+  const sortedShelters = [...shelters].sort(
+    (a, b) => Number(Boolean(b.unverified)) - Number(Boolean(a.unverified))
+  );
+
   return (
     <section className="section-card organiser-panel" aria-label="Organiser Tools">
       <div className="entity-top">
@@ -206,11 +227,21 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
         >
           + Shelter Need
         </button>
+        <button
+          type="button"
+          className={`pill ${tab === 'reconfirm' ? 'active' : ''}`}
+          onClick={() => {
+            setTab('reconfirm');
+            setError('');
+          }}
+        >
+          Reconfirm Need{unverifiedCount > 0 ? ` (${unverifiedCount})` : ''}
+        </button>
       </div>
 
       {error && <div className="banner error">{error}</div>}
 
-      {tab === 'point' ? (
+      {tab === 'point' && (
         <form onSubmit={handlePointSubmit} className="org-grid">
           <div className="form-group">
             <label htmlFor="org-point-name">Collection Point Name</label>
@@ -278,7 +309,9 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
             {saving ? 'Saving Stock...' : 'Add Collection Point Stock'}
           </button>
         </form>
-      ) : (
+      )}
+
+      {tab === 'shelter' && (
         <form onSubmit={handleShelterSubmit} className="org-grid">
           <div className="form-group">
             <label htmlFor="org-shelter-name">Shelter Name</label>
@@ -360,6 +393,39 @@ export function OrganiserPanel({ areas, onCreated, onClose }) {
             {saving ? 'Saving Request...' : 'Add Shelter Need'}
           </button>
         </form>
+      )}
+
+      {tab === 'reconfirm' && (
+        <div className="item-list">
+          {sortedShelters.length === 0 ? (
+            <div className="empty-state">No shelters on the board yet.</div>
+          ) : (
+            sortedShelters.map((s) => (
+              <div key={s.shelterId} className="reconfirm-row">
+                <div>
+                  <div className="entity-name">
+                    {s.name} <span className="area-tag">{s.areaName}</span>
+                  </div>
+                  <div className="hint-text">
+                    {s.unverified
+                      ? 'Unverified (>24h since last confirmation)'
+                      : `Verified · last confirmed ${new Date(
+                          s.lastConfirmedAt || s.updatedAt
+                        ).toLocaleString()}`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={reconfirmingId === s.shelterId || !organiserCode.trim()}
+                  onClick={() => handleReconfirm(s)}
+                >
+                  {reconfirmingId === s.shelterId ? 'Reconfirming...' : 'Reconfirm need'}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
       )}
     </section>
   );

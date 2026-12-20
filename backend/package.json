@@ -10,6 +10,7 @@
     "test:live": "node scripts/test-concurrency.mjs",
     "test:expiry": "node scripts/test-expiry.mjs",
     "test:photo": "node scripts/test-photo-proof.mjs",
+    "test:stale": "node scripts/test-stale-needs.mjs",
     "demo:race": "node scripts/demo-naive-vs-atomic.mjs",
     "demo:cold": "node scripts/demo-cold-wave.mjs"
   },

@@ -100,3 +100,11 @@ export function createShelter(payload, organiserCode) {
     body: JSON.stringify(payload)
   });
 }
+
+export function reconfirmShelter(shelterId, organiserCode) {
+  return request(`/shelters/${encodeURIComponent(shelterId)}/reconfirm`, {
+    method: 'POST',
+    headers: { 'x-organiser-code': organiserCode },
+    body: JSON.stringify({})
+  });
+}

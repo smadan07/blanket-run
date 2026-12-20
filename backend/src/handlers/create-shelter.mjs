@@ -35,6 +35,8 @@ export async function handler(event) {
       areaName,
       blanketsDelivered: 0,
       jacketsDelivered: 0,
+      lastConfirmedAt: now,
+      unverified: false,
       updatedAt: now
     };
 

@@ -39,6 +39,13 @@ export async function handler(event) {
       });
     }
 
+    if (shelter.unverified) {
+      return json(409, {
+        message:
+          'This shelter request is unverified (last confirmed over 24 hours ago). An organiser must reconfirm it before new claims can be made.'
+      });
+    }
+
     const claimId = `clm_${crypto.randomUUID().slice(0, 8)}`;
     const claimCode = generateClaimCode(6);
     const claimCodeHash = hashClaimCode(claimCode);
@@ -89,11 +96,12 @@ export async function handler(event) {
               UpdateExpression:
                 'SET blanketsNeeded = blanketsNeeded - :b, jacketsNeeded = jacketsNeeded - :j, updatedAt = :now',
               ConditionExpression:
-                'attribute_exists(shelterId) AND areaName = :area AND blanketsNeeded >= :b AND jacketsNeeded >= :j',
+                'attribute_exists(shelterId) AND areaName = :area AND blanketsNeeded >= :b AND jacketsNeeded >= :j AND (attribute_not_exists(unverified) OR unverified = :falseVal)',
               ExpressionAttributeValues: {
                 ':area': point.areaName,
                 ':b': blankets,
                 ':j': jackets,
+                ':falseVal': false,
                 ':now': now
               }
             }
