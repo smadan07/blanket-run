@@ -1,8 +1,9 @@
 import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import { ddb, hashClaimCode, TABLES, toPublicClaim } from '../lib/db.mjs';
+import { ddb, hashClaimCode, TABLES, toPublicClaim, toVolunteerInitials } from '../lib/db.mjs';
 import { json, parseBody } from '../lib/http.mjs';
 import { checkProofExists, getProofKey, isValidClaimId } from '../lib/proofs.mjs';
+import { sendAlertOnce } from '../lib/telegram.mjs';
 import { validateClaimCode } from '../lib/validation.mjs';
 
 let defaultS3;
@@ -13,10 +14,21 @@ function getDefaultS3() {
   return defaultS3;
 }
 
+export function buildDeliveryAlertText(claim, hasProof) {
+  const initials =
+    toVolunteerInitials(claim.volunteerName) || claim.volunteerInitials || 'Volunteer';
+  const from = claim.pointName || 'Collection point';
+  const to = claim.shelterName || 'Shelter';
+  const area = claim.areaName || 'area';
+  const proofSuffix = hasProof ? ' with photo proof' : '';
+  return `Delivery confirmed: ${initials} delivered ${claim.blankets} blankets, ${claim.jackets} jackets (${from} -> ${to}, ${area})${proofSuffix}.`;
+}
+
 export function createDeliverHandler({
   getClaim,
   headObject,
   transactWrite,
+  sendAlert = sendAlertOnce,
   log = console.log
 } = {}) {
   const fetchClaim =
@@ -115,6 +127,17 @@ export function createDeliverHandler({
             }
           }
         ]
+      });
+
+      await sendAlert({
+        tableName: TABLES.CLAIMS,
+        key: { claimId: claim.claimId },
+        extraCondition: '#status = :delivered',
+        extraNames: { '#status': 'status' },
+        extraValues: { ':delivered': 'DELIVERED' },
+        text: buildDeliveryAlertText(claim, hasProof),
+        now,
+        log
       });
 
       return json(200, {

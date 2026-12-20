@@ -8,6 +8,16 @@ Parameters:
     NoEcho: true
     Default: ""
     Description: Shared organiser passkey required for creating collection points and shelter requests
+  TelegramBotToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Optional Telegram Bot API token for one-way alerts (leave empty to disable)
+  TelegramChatId:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Optional Telegram chat ID for one-way alerts (leave empty to disable)
   AmplifyAppUrl:
     Type: String
     Default: "https://prod.d2onp7pksnac5f.amplifyapp.com"
@@ -194,6 +204,8 @@ Resources:
       Environment:
         Variables:
           PROOFS_BUCKET: !Ref ProofsBucket
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          TELEGRAM_CHAT_ID: !Ref TelegramChatId
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ClaimsTable
@@ -221,6 +233,8 @@ Resources:
       Environment:
         Variables:
           PROOFS_BUCKET: !Ref ProofsBucket
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          TELEGRAM_CHAT_ID: !Ref TelegramChatId
       Policies:
         - DynamoDBReadPolicy:
             TableName: !Ref ClaimsTable
@@ -248,6 +262,8 @@ Resources:
       Environment:
         Variables:
           ORGANISER_CODE: !Ref OrganiserCode
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          TELEGRAM_CHAT_ID: !Ref TelegramChatId
           PROOFS_BUCKET: !Ref ProofsBucket
       Policies:
         - DynamoDBReadPolicy:
@@ -319,6 +335,8 @@ Resources:
       Environment:
         Variables:
           ORGANISER_CODE: !Ref OrganiserCode
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          TELEGRAM_CHAT_ID: !Ref TelegramChatId
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref SheltersTable
@@ -356,6 +374,10 @@ Resources:
     Properties:
       CodeUri: .
       Handler: src/handlers/expire-claims.handler
+      Environment:
+        Variables:
+          TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+          TELEGRAM_CHAT_ID: !Ref TelegramChatId
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref PointsTable

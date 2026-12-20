@@ -1,8 +1,16 @@
 import { ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb, TABLES } from '../lib/db.mjs';
+import { sendAlertOnce } from '../lib/telegram.mjs';
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+
+export function buildExpiredClaimAlertText(claim) {
+  const from = claim.pointName || claim.pointId;
+  const to = claim.shelterName || claim.shelterId;
+  const area = claim.areaName || 'area';
+  return `Claim expired: ${claim.blankets} blankets, ${claim.jackets} jackets released back to stock (${from} -> ${to}, ${area}).`;
+}
 
 async function findExpiredClaimedItems(nowIso) {
   const cutoffIso = new Date(Date.parse(nowIso) - TWO_HOURS_MS).toISOString();
@@ -16,7 +24,8 @@ async function findExpiredClaimedItems(nowIso) {
         ExclusiveStartKey: lastKey,
         FilterExpression:
           '#status = :claimed AND ((attribute_exists(expiresAt) AND expiresAt <= :now) OR (attribute_not_exists(expiresAt) AND createdAt <= :cutoff))',
-        ProjectionExpression: 'claimId, pointId, shelterId, blankets, jackets, expiresAt, createdAt',
+        ProjectionExpression:
+          'claimId, pointId, pointName, shelterId, shelterName, areaName, blankets, jackets, expiresAt, createdAt',
         ExpressionAttributeNames: { '#status': 'status' },
         ExpressionAttributeValues: {
           ':claimed': 'CLAIMED',
@@ -176,35 +185,57 @@ export async function markStaleShelterNeeds({
   return { checkedShelters: shelters.length, backfilledCount, markedUnverifiedCount, skippedCount };
 }
 
-export async function handler() {
-  const nowIso = new Date().toISOString();
-  const candidates = await findExpiredClaimedItems(nowIso);
+export async function notifyExpiredClaim(claim, nowIso, { sendAlert = sendAlertOnce } = {}) {
+  return sendAlert({
+    tableName: TABLES.CLAIMS,
+    key: { claimId: claim.claimId },
+    extraCondition: '#status = :expired',
+    extraNames: { '#status': 'status' },
+    extraValues: { ':expired': 'EXPIRED' },
+    text: buildExpiredClaimAlertText(claim),
+    now: nowIso
+  });
+}
 
-  let expiredCount = 0;
-  let skippedCount = 0;
+export function createExpireClaimsHandler({
+  findExpired = findExpiredClaimedItems,
+  expireClaim = expireSingleClaim,
+  notifyExpired = notifyExpiredClaim,
+  markStale = markStaleShelterNeeds
+} = {}) {
+  return async function expireClaimsHandler() {
+    const nowIso = new Date().toISOString();
+    const candidates = await findExpired(nowIso);
 
-  for (const claim of candidates) {
-    try {
-      await expireSingleClaim(claim, nowIso);
-      expiredCount += 1;
-    } catch (err) {
-      if (err?.name === 'TransactionCanceledException') {
-        skippedCount += 1;
-      } else {
-        console.error(`Failed to expire claim ${claim.claimId}:`, err);
+    let expiredCount = 0;
+    let skippedCount = 0;
+
+    for (const claim of candidates) {
+      try {
+        await expireClaim(claim, nowIso);
+        expiredCount += 1;
+        await notifyExpired(claim, nowIso);
+      } catch (err) {
+        if (err?.name === 'TransactionCanceledException') {
+          skippedCount += 1;
+        } else {
+          console.error(`Failed to expire claim ${claim.claimId}:`, err);
+        }
       }
     }
-  }
 
-  const staleSummary = await markStaleShelterNeeds({ nowIso });
+    const staleSummary = await markStale({ nowIso });
 
-  const result = {
-    checkedAt: nowIso,
-    candidates: candidates.length,
-    expiredCount,
-    skippedCount,
-    ...staleSummary
+    const result = {
+      checkedAt: nowIso,
+      candidates: candidates.length,
+      expiredCount,
+      skippedCount,
+      ...staleSummary
+    };
+    console.log(JSON.stringify(result));
+    return result;
   };
-  console.log(JSON.stringify(result));
-  return result;
 }
+
+export const handler = createExpireClaimsHandler();

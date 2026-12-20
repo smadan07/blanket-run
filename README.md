@@ -25,7 +25,7 @@ Volunteer groups collecting winter coats and blankets often coordinate over mess
    - **Auto-expiry:** Every 5 minutes, an Amazon EventBridge schedule invokes `ExpireClaimsFunction` to expire `CLAIMED` pickups older than 2 hours (`CLAIMED → EXPIRED`) and restore stock + shelter need in one conditional DynamoDB transaction.
    - **Stale-Need Verification:** Shelters track `lastConfirmedAt`. Every 5 minutes, `ExpireClaimsFunction` also backfills any legacy rows missing `lastConfirmedAt` and marks shelters unconfirmed for over 24 hours as `unverified: true` via a conditional DynamoDB update. Unverified shelters display `"Unverified, last confirmed X hours ago"` and are excluded from **Most Urgent Run** and new claims until an organiser runs **Reconfirm need** (`POST /shelters/{id}/reconfirm` with `x-organiser-code`); pickups already in progress remain unaffected.
 6. **Organiser Tools (Protected):** Organisers can open **+ Organiser Tools** to add new collection point stock (`POST /points`) or shelter requests (`POST /shelters`) using a server-verified organiser passkey (`x-organiser-code`) and strict server validation.
-7. **Share on WhatsApp:** Shelter request cards and your own pickup cards include a mobile-friendly **Share on WhatsApp** link (`https://wa.me/?text=...`) to rally nearby volunteers—without ever including your private claim code.
+7. **Share on WhatsApp & Optional Telegram Alerts:** Shelter request cards and your own pickup cards include a mobile-friendly **Share on WhatsApp** link (`https://wa.me/?text=...`) to rally nearby volunteers—without ever including your private claim code. Optionally, organisers can pass `TelegramBotToken` and `TelegramChatId` (`NoEcho: true`, empty by default) to send one-way group notifications (no webhooks, no new AWS services) when a `High`-urgency need is created, a claim expires and releases stock, or a delivery is confirmed—always initials-only, with no claim codes, fail-open error handling, and `alertedAt` deduplication.
 8. **Quiet 30-Second Auto-Refresh:** The board refreshes silently every 30 seconds (pausing when the tab is hidden or while a claim/status update is running, and refreshing right away when you return to the tab) without resetting your form or scroll position, displaying `Updated X seconds ago` (or `Couldn't refresh, retrying` on failure).
 
 ---
@@ -66,7 +66,8 @@ Amazon DynamoDB (PAY_PER_REQUEST)                               Amazon S3 (Proof
 ## Code Walkthrough (Easy to Explain)
 
 ### Backend (`backend/`)
-- `template.yaml` — AWS SAM / CloudFormation template (`nodejs24.x` runtime) defining HTTP API Gateway (with route throttling), 3 DynamoDB tables, a private AES-256 encrypted `ProofsBucket` (7-day lifecycle, Amplify + localhost POST CORS), HTTP Lambda functions with least-privilege IAM, the `OrganiserCode` (`NoEcho: true`) parameter, and the 5-minute EventBridge scheduled `ExpireClaimsFunction`.
+- `template.yaml` — AWS SAM / CloudFormation template (`nodejs24.x` runtime) defining HTTP API Gateway (with route throttling), 4 DynamoDB tables, a private AES-256 encrypted `ProofsBucket` (7-day lifecycle, Amplify + localhost POST CORS), HTTP Lambda functions with least-privilege IAM, `NoEcho: true` parameters (`OrganiserCode`, `TelegramBotToken`, `TelegramChatId`), and EventBridge scheduled functions (`ExpireClaimsFunction`, `WeatherSyncFunction`).
+- `src/lib/telegram.mjs` — Optional one-way Telegram Bot API sender (`sendTelegram`) and `alertedAt` DynamoDB conditional deduplicator (`sendAlertOnce`) with a 3.5s timeout, zero retries, fail-open error catching, and token/message-free status logging.
 - `src/lib/db.mjs` — DynamoDB `DynamoDBDocumentClient`, 6-character unambiguous `generateClaimCode()`, SHA-256 `hashClaimCode()`, `toVolunteerInitials()` (Unicode-safe initials like `"M.R."`), and `toPublicClaim()` (strips `claimCodeHash`, full `volunteerName`, and internal proof keys, exposing only `volunteerInitials` and boolean `hasProof`).
 - `src/lib/proofs.mjs` — Shared helpers for `proofs/<claimId>.jpg` keys, JPEG/1.5 MB `HeadObject` verification, and safe non-throwing `checkProofExists()`.
 - `src/lib/validation.mjs` — Server validation for claims, private claim codes, collection point stock, shelter requests (`High` / `Medium` / `Low` urgency, whole non-negative integers, not both zero), and `normalizeAreaName()` (trims, collapses spaces, reuses existing area casing, enforces 2–40 characters).
@@ -130,6 +131,7 @@ cd backend
 aws cloudformation package --template-file template.yaml --s3-bucket <your-deploy-bucket> --output-template-file packaged.yaml
 aws cloudformation deploy --template-file packaged.yaml --stack-name blanket-run-api --capabilities CAPABILITY_IAM --parameter-overrides OrganiserCode=<your-organiser-code>
 ```
+*(Optional: add `TelegramBotToken=<bot-token> TelegramChatId=<chat-id>` to `--parameter-overrides` to enable one-way Telegram group alerts. Leave both empty to disable alerts.)*
 
 ### 4. Build Frontend Locally
 Copy `frontend/.env.example` to `frontend/.env`, set `VITE_API_URL` to your `ApiBaseUrl` stack output, and run:

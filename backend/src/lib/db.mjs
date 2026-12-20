@@ -45,10 +45,10 @@ export function toVolunteerInitials(name) {
     .join('');
 }
 
-// Strip claimCodeHash, full volunteerName, and any internal proof metadata; expose only boolean hasProof.
+// Strip claimCodeHash, full volunteerName, internal proof metadata, and alert timestamps.
 export function toPublicClaim(item) {
   if (!item) return null;
-  const { claimCodeHash, volunteerName, proofKey, ...publicFields } = item;
+  const { claimCodeHash, volunteerName, proofKey, alertedAt, ...publicFields } = item;
   const volunteerInitials =
     volunteerName !== undefined
       ? toVolunteerInitials(volunteerName)
